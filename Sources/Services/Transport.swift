@@ -45,6 +45,12 @@ final class Channel {
   let socket: NWConnection
   let expected: String?
   var peer: String?
+  let stream = LiveSpeed()
+  private static let speedPacket = Data([0, 16, 0, 0]) + Data(repeating: 0, count: probeSize)
+  func sendBlock() {
+    guard !closed else { return }
+    transmit(Self.speedPacket)
+  }
   var onReady: () -> Void = {}
   var onPacket: (Data) -> Void = { _ in }
   var onClose: () -> Void = {}
@@ -82,6 +88,7 @@ final class Channel {
   }
   func stop() {
     guard !closed else { return }
+    stream.end()
     closed = true
     socket.cancel()
     onClose()
@@ -92,6 +99,9 @@ final class Channel {
     var count = UInt32(payload.count).bigEndian
     var packet = withUnsafeBytes(of: &count) { Data($0) }
     packet.append(payload)
+    transmit(packet)
+  }
+  private func transmit(_ packet: Data) {
     socket.send(
       content: packet,
       completion: .contentProcessed { [weak self] err in

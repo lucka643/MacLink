@@ -18,13 +18,12 @@ struct Peer: Identifiable {
   var id: String { device.id }
   var route: String
   var speed: Double?
-  var testing: Double?
-  var checked: Date?
+  var live = false
   var online = true
   var displaySpeed: String {
     if !online { return "Disconnected" }
-    if testing != nil { return "Testing…" }
-    guard let speed else { return "Test speed" }
+    guard live else { return "Off" }
+    guard let speed else { return "Measuring…" }
     return speed >= 1000
       ? String(format: "%.2f Gbps", speed / 1000) : String(format: "%.1f Mbps", speed)
   }
@@ -130,7 +129,7 @@ final class Mesh: ObservableObject {
     for (id, c) in socketsByID where peers[id]?.route != c.pathName {
       peers[id]?.route = c.pathName
       peers[id]?.speed = nil
-      peers[id]?.checked = nil
+      setLive(id, false)
     }
   }
   func stop() {
@@ -156,7 +155,8 @@ final class Mesh: ObservableObject {
       if let id = s.peer, self.socketsByID[id] === s {
         self.socketsByID[id] = nil
         self.peers[id]?.online = false
-        self.peers[id]?.testing = nil
+        self.peers[id]?.live = false
+        self.peers[id]?.speed = nil
         self.peers[id]?.device.ssid = nil
         self.peers[id]?.device.target = nil
         self.peers[id]?.device.ports = []
@@ -190,7 +190,12 @@ final class Mesh: ObservableObject {
         s.peer = d.id
         socketsByID[d.id] = s
         peers[d.id] = Peer(device: d, route: s.pathName)
-        measure(d.id)
+        s.stream.onStall = { [weak self, weak s] in
+          guard let self, let s, self.socketsByID[d.id] === s else { return }
+          self.setLive(d.id, false)
+          self.notice = "Speed stream stalled. Reconnecting…"
+          s.stop()
+        }
       } else {
         peers[d.id]?.device = d
       }
@@ -202,11 +207,9 @@ final class Mesh: ObservableObject {
     }
     switch m.kind {
     case .received:
-      guard let start = peers[id]?.testing else { return }
-      let elapsed = ProcessInfo.processInfo.systemUptime - start
-      peers[id]?.speed = Double(Channel.probeSize * 8) / max(elapsed, 0.000001) / 1e6
-      peers[id]?.testing = nil
-      peers[id]?.checked = Date()
+      if let rate = s.stream.acknowledge(send: s.sendBlock) {
+        peers[id]?.speed = rate
+      }
     case .change:
       guard let requested = m.value, requested == local.target, !changing,
         Date().timeIntervalSince(lastChange) > 30
@@ -239,14 +242,10 @@ final class Mesh: ObservableObject {
     guard let name = peers[id]?.device.target else { return }
     socketsByID[id]?.post(Message(kind: .change, value: name))
   }
-  func measure(_ id: String) {
-    guard let s = socketsByID[id], peers[id]?.testing == nil else { return }
-    let bytes = Data(repeating: 0, count: Channel.probeSize)
-    let start = ProcessInfo.processInfo.systemUptime
-    peers[id]?.testing = start
-    s.send(bytes)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self, weak s] in
-      if self?.peers[id]?.testing == start { s?.stop() }
-    }
+  func setLive(_ id: String, _ enabled: Bool) {
+    guard let s = socketsByID[id], peers[id]?.live != enabled else { return }
+    peers[id]?.speed = nil
+    peers[id]?.live = enabled
+    if enabled { s.stream.begin(send: s.sendBlock) } else { s.stream.end() }
   }
 }

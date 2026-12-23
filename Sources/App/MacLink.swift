@@ -3,10 +3,14 @@ import SwiftUI
 @main
 struct MacLink: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+  private let updates = Updates()
   var body: some Scene {
     Window("MacLink", id: "main") {
       ContentView().frame(minWidth: 790, minHeight: 530)
     }.defaultSize(width: 1110, height: 720)
+      .commands {
+        CommandGroup(after: .appInfo) { Button("Check for Updates…") { updates.check() } }
+      }
   }
 }
 final class AppDelegate: NSObject, NSApplicationDelegate {

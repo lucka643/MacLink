@@ -34,7 +34,7 @@ struct Detail: View {
   var device: Device
   var tint: Color
   var peer: Peer? = nil
-  var retest: () -> Void = {}
+  var setLive: (Bool) -> Void = { _ in }
   var change: () -> Void = {}
   @State private var confirm = false
   var body: some View {
@@ -53,11 +53,14 @@ struct Detail: View {
       }
       if let p = peer {
         Section("Link to this Mac") {
-          LabeledContent(p.route, value: p.displaySpeed)
-          if let time = p.checked, p.online {
-            LabeledContent("Last test") { Text(time, style: .time) }
+          Toggle("Live Speed", isOn: Binding(get: { p.live }, set: setLive))
+            .toggleStyle(.switch).disabled(!p.online)
+            .help("Continuously sends data to this Mac. Uses local network bandwidth while on.")
+          LabeledContent(p.route, value: p.displaySpeed).monospacedDigit()
+          if p.live {
+            Label("Streaming to this Mac", systemImage: "arrow.up.right").font(.caption)
+              .foregroundStyle(.secondary)
           }
-          Button("Test Speed", action: retest).disabled(!p.online || p.testing != nil)
         }
       }
       Section("Network") {

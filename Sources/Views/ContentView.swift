@@ -35,6 +35,7 @@ struct WorkspaceView: View {
         }
         Spacer()
         if !online { Image(systemName: "wifi.slash").foregroundStyle(.secondary) }
+        if mesh.peers[d.id]?.live == true { Image(systemName: "waveform").foregroundStyle(.green) }
       }
     } icon: {
       Image(systemName: d.symbol).foregroundStyle(tint(d.id)).fontWeight(.medium)
@@ -79,7 +80,7 @@ struct WorkspaceView: View {
       .inspector(isPresented: $info) {
         Detail(
           device: current?.device ?? mac.me, tint: tint(current?.id ?? mac.me.id), peer: current,
-          retest: { if let current { mesh.measure(current.id) } },
+          setLive: { value in if let current { mesh.setLive(current.id, value) } },
           change: { if let current { mesh.request(current.id) } }
         )
         .inspectorColumnWidth(min: 254, ideal: 290, max: 375)
@@ -137,7 +138,7 @@ struct WorkspaceView: View {
         LinkLine(
           peer: p, origin: center, end: end,
           different: p.device.ssid != nil && mac.me.ssid != nil && p.device.ssid != mac.me.ssid
-        ) { mesh.measure(p.id) }
+        )
       }
       ForEach(Array(sorted.enumerated()), id: \.element.id) { i, p in
         Button {
@@ -171,7 +172,6 @@ struct LinkLine: View {
   let origin: CGPoint
   let end: CGPoint
   let different: Bool
-  let test: () -> Void
   @State private var hovering = false
   var wireless: Bool { peer.route == "Wi-Fi" }
   var tip: String {
@@ -196,23 +196,24 @@ struct LinkLine: View {
         }.strokedPath(.init(lineWidth: 18))
       )
       .onHover { hovering = $0 }.help(tip)
-      Button(action: test) {
+      SwiftUI.Group {
         Image(
           systemName: !peer.online
             ? "xmark" : different ? "exclamationmark.triangle.fill" : wireless ? "wifi" : "network"
         )
         .foregroundStyle(different ? Color.orange : peer.tint)
         .padding(9).background(.regularMaterial, in: Circle())
-      }.buttonStyle(.plain).disabled(!peer.online || peer.testing != nil)
-        .help(tip + " · Click to retest").accessibilityLabel(tip)
-        .onHover { hovering = $0 }
-        .overlay(alignment: .top) {
-          if hovering {
-            Text(tip).font(.callout).fixedSize().padding(8).background(
+      }
+      .help(tip).accessibilityLabel(tip)
+      .onHover { hovering = $0 }
+      .overlay(alignment: .top) {
+        if hovering || peer.live {
+          Text(hovering ? tip : peer.displaySpeed).font(.callout).monospacedDigit().fixedSize()
+            .padding(8).background(
               .thickMaterial, in: Capsule()
             ).offset(y: -38).allowsHitTesting(false)
-          }
-        }.position(x: (origin.x + end.x) / 2, y: (origin.y + end.y) / 2)
+        }
+      }.position(x: (origin.x + end.x) / 2, y: (origin.y + end.y) / 2)
     }
   }
 }

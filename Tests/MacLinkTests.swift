@@ -46,6 +46,24 @@ final class MacLinkTests: XCTestCase {
     mesh.stop()
     XCTAssertTrue(mesh.peers.isEmpty)
   }
+  func testStreamBackpressure() {
+    let stream = LiveSpeed()
+    var sent = 0
+    let send = { sent += 1 }
+    stream.begin(send: send)
+    XCTAssertEqual(sent, 2)
+    for _ in 0..<10 { _ = stream.acknowledge(send: send) }
+    XCTAssertEqual(sent, 12)
+    stream.end()
+    _ = stream.acknowledge(send: send)
+    stream.begin(send: send)
+    XCTAssertEqual(stream.pending, 2)
+    XCTAssertEqual(sent, 13)
+    stream.end()
+    for _ in 0..<3 { _ = stream.acknowledge(send: send) }
+    XCTAssertEqual(sent, 13)
+    XCTAssertEqual(stream.pending, 0)
+  }
   func testLoopback() throws { try loopback(matching: true) }
   func testUnpaired() throws { try loopback(matching: false) }
   private func loopback(matching: Bool) throws {
@@ -74,14 +92,29 @@ final class MacLinkTests: XCTestCase {
       }
     }
     listener.start(queue: .main)
-    let sub = left.$peers.filter { ($0[remote.id]?.speed ?? 0) > 0 }.prefix(1).sink { peers in
-      if let p = peers[remote.id], let speed = p.speed, speed > 0 { connected.fulfill() }
+    let sub = left.$peers.filter { $0[remote.id]?.online == true }.prefix(1).sink { _ in
+      connected.fulfill()
     }
     wait(for: [ready, connected], timeout: matching ? 6 : 2)
     if !matching {
       XCTAssertTrue(left.peers.isEmpty && right.peers.isEmpty)
     } else {
+      XCTAssertEqual(left.peers[remote.id]?.live, false)
+      XCTAssertNil(left.peers[remote.id]?.speed)
+      let samples = expectation(description: "Two streaming samples")
+      samples.expectedFulfillmentCount = 2
+      let feed = left.$peers.compactMap { $0[remote.id]?.speed }.prefix(2).sink {
+        XCTAssertGreaterThan($0, 0)
+        samples.fulfill()
+      }
+      left.setLive(remote.id, true)
+      wait(for: [samples], timeout: 4)
       XCTAssertEqual(channel?.peer, local.id)
+      left.setLive(remote.id, false)
+      XCTAssertNil(left.peers[remote.id]?.speed)
+      XCTAssertEqual(left.peers[remote.id]?.live, false)
+      XCTAssertEqual(right.peers[local.id]?.live, false)
+      feed.cancel()
     }
     sub.cancel()
     listener.cancel()
@@ -99,10 +132,11 @@ final class DiscoveryTests: XCTestCase {
     }
     let key = Group.create()
     let group = (1...count).map { _ in Mesh(Device(id: UUID().uuidString)) }
-    let ready = expectation(description: "All links measured")
+    let ready = expectation(description: "All links connected and idle")
     let subscriptions = group.map { m in
-      m.$peers.filter { $0.values.filter { ($0.speed ?? 0) > 0 }.count == count - 1 }.prefix(1).sink
-      { _ in
+      m.$peers.filter {
+        $0.values.filter { $0.online && !$0.live && $0.speed == nil }.count == count - 1
+      }.prefix(1).sink { _ in
         ready.fulfill()
       }
     }

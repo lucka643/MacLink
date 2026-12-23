@@ -9,10 +9,13 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]
   export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 swift build -c release --product MacLink
-mkdir -p "$app/Contents/"{MacOS,Resources}
+mkdir -p "$app/Contents/"{MacOS,Resources,Frameworks}
 cp .build/release/MacLink "$app/Contents/MacOS/"
 cp Info.plist "$app/Contents/"
-codesign --force -s - --options runtime "$app"
+ditto .build/release/Sparkle.framework "$app/Contents/Frameworks/Sparkle.framework"
+cp .build/artifacts/maclink/Sparkle/LICENSE "$app/Contents/Resources/Sparkle-LICENSE.txt"
+codesign --force -s - "$app"
+codesign --verify --deep --strict "$app"
 launch(){ open -n "$app" --args ${MACLINK_ARGS:-}; }
 case "${1:-run}" in
   --package) ;;

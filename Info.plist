@@ -1,16 +1,44 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleName</key><string>MacLink</string>
-<key>CFBundleIdentifier</key><string>io.github.lucka643.MacLink</string>
-<key>CFBundleExecutable</key><string>MacLink</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>NSPrincipalClass</key><string>NSApplication</string>
-<key>LSMinimumSystemVersion</key><string>14.0</string>
-<key>NSLocalNetworkUsageDescription</key><string>Find and pair with nearby Macs on your local network.</string>
-<key>NSBonjourServices</key><array><string>_maclink-v1._tcp</string></array>
-<key>NSLocationUsageDescription</key><string>Show the current Wi-Fi name and choose nearby networks. MacLink never requests coordinates.</string>
-<key>NSLocationWhenInUseUsageDescription</key><string>Identify Wi-Fi networks without collecting coordinates.</string>
-</dict></plist>
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>MacLink</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.lucka643.MacLink</string>
+	<key>CFBundleName</key>
+	<string>MacLink</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.2.0</string>
+	<key>CFBundleVersion</key>
+	<string>2</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_maclink-v1._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Find and pair with nearby Macs on your local network.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Show the current Wi-Fi name and choose nearby networks. MacLink never requests coordinates.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Identify Wi-Fi networks without collecting coordinates.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/lucka643/MacLink/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>y4Dc/0b7LM+KvxDxb4NH7vpM7h0eMgEzvbp+JHCzQWg=</string>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+</dict>
+</plist>
