@@ -139,7 +139,9 @@ final class Channel {
       }
       if header {
         let count = bytes.reduce(0) { ($0 << 8) | Int($1) }
-        guard count > 0, count <= 65536 || (count == Self.probeSize && peer != nil) else {
+        guard count > 0,
+          count <= 65536 || ((count == Self.probeSize || count == TensorInbox.size) && peer != nil)
+        else {
           stop()
           return
         }

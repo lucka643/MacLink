@@ -110,6 +110,7 @@ struct WorkspaceView: View {
         .inspectorColumnWidth(min: 254, ideal: 290, max: 375)
       }
       .toolbar {
+        TrainingButton(mesh: mesh, run: mesh.training)
         Toggle(isOn: Binding(get: { mesh.running }, set: { mesh.choose($0 ? .automatic : .off) })) {
           Label("Live Speed", systemImage: "waveform")
         }.toggleStyle(.switch).disabled(mesh.online.isEmpty)

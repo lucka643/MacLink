@@ -3,13 +3,14 @@ import Network
 import SwiftUI
 
 struct Message: Codable {
-  enum Kind: String, Codable { case info, received, change, status, select, second }
+  enum Kind: String, Codable { case info, received, change, status, select, second, benchmark }
   var kind: Kind
   var device: Device?
   var value: String?
   var mode: LinkMode?
   var destination: UUID?
   var dual: Bool?
+  var benchmark: BenchSignal?
 }
 extension Channel {
   func post(_ m: Message) {
@@ -82,6 +83,51 @@ final class Mesh: ObservableObject {
   private var portMap = PortMapping.interfaces()
   private var scopes = [String: Set<String>]()
   @Published private(set) var portByPeer = [String: Int]()
+  lazy var training = Training(self)
+  private var probesPaused = false
+  func signal(_ m: BenchSignal, _ id: String) {
+    guard peers[id]?.device.benchmark == 1 else { return }
+    socketsByID[id]?.post(Message(kind: .benchmark, benchmark: m))
+  }
+  func trainingPath(_ id: String, dual: Bool) -> Bool {
+    guard let s = socketsByID[id], s.peer == id, Channel.wired(s.pathName) else { return false }
+    if !dual { return true }
+    guard let other = secondary[id], other.peer == id else { return false }
+    return PortMapping.separate(wiredInterface(s), wiredInterface(other), mapping: portMap)
+  }
+  func sendTensor(_ bytes: Data, to id: String, extra: Bool) -> Bool {
+    guard let s = extra ? secondary[id] : socketsByID[id], s.peer == id, !s.closed,
+      Channel.wired(s.pathName)
+    else { return false }
+    s.send(bytes)
+    return true
+  }
+  func pauseProbes() {
+    probesPaused = true
+    for (id, s) in socketsByID {
+      s.stream.end()
+      secondary[id]?.stream.end()
+      if local.id > id {
+        peers[id]?.mode = .off
+        peers[id]?.live = false
+        peers[id]?.speed = nil
+        peers[id]?.secondSpeed = nil
+      }
+    }
+    linksChanged()
+  }
+  func endTraining(_ ids: [String]) {
+    probesPaused = false
+    for id in ids {
+      secondary[id]?.stop()
+      if local.id > id {
+        apply(.off, to: id, by: local.id)
+      } else if peers[id]?.device.benchmark == 1 {
+        socketsByID[id]?.post(Message(kind: .select, mode: .off, destination: sessionToken))
+      }
+    }
+    linksChanged()
+  }
   private var changing = false
   private var lastChange = Date.distantPast
   init(_ local: Device, identity: MacIdentity? = nil, preferences: AccessPreferences? = nil) {
@@ -89,6 +135,7 @@ final class Mesh: ObservableObject {
     self.local.mapToken = sessionToken
     self.local.supportsModes = true
     self.local.supportsDual = true
+    self.local.benchmark = LocalWorker.supported ? 1 : nil
     self.identity = identity
     self.preferences = preferences
     trusted = preferences?.trusted ?? []
@@ -99,6 +146,7 @@ final class Mesh: ObservableObject {
     local.mapToken = sessionToken
     self.local.supportsModes = true
     self.local.supportsDual = true
+    self.local.benchmark = LocalWorker.supported ? 1 : nil
     broadcast()
   }
   func refreshPorts() {
@@ -391,6 +439,10 @@ final class Mesh: ObservableObject {
     s.peer = id
     s.stream.onStall = { [weak s] in s?.stop() }
     if sender {
+      guard !probesPaused else {
+        s.stop()
+        return
+      }
       s.stream.begin(send: s.sendBlock)
     } else {
       s.post(Message(kind: .second, device: local))
@@ -474,7 +526,9 @@ final class Mesh: ObservableObject {
     setLive(id, peer.mode.matches(peer.route))
   }
   private func apply(_ mode: LinkMode, to id: String, by source: String, dual: Bool = false) {
-    guard local.id > id, peers[id]?.online == true, peers[id]?.device.supportsModes == true else {
+    guard !probesPaused, local.id > id, peers[id]?.online == true,
+      peers[id]?.device.supportsModes == true
+    else {
       return
     }
     owners[id] = mode == .off ? nil : source
@@ -532,6 +586,7 @@ final class Mesh: ObservableObject {
     return modes.count == 1 ? modes.first : nil
   }
   func stop() {
+    training.stop("Disconnected")
     owners.removeAll()
     nextDiscoveryAttempt = nil
     network = .idle
@@ -610,6 +665,12 @@ final class Mesh: ObservableObject {
     s.start()
   }
   private func handle(_ data: Data, from s: Channel) {
+    if data.count == TensorInbox.size {
+      guard let id = s.peer, Channel.wired(s.pathName), socketsByID[id] === s || secondary[id] === s
+      else { return }
+      training.packet(Data(data), from: id, extra: secondary[id] === s)
+      return
+    }
     if data.count == Channel.probeSize, s.peer != nil {
       s.post(Message(kind: .received))
       return
@@ -697,6 +758,10 @@ final class Mesh: ObservableObject {
       return
     }
     switch m.kind {
+    case .benchmark:
+      if let cmd = m.benchmark, peers[id]?.device.benchmark == 1, Channel.wired(s.pathName) {
+        training.receive(cmd, from: id)
+      }
     case .received:
       if let rate = s.stream.acknowledge(send: s.sendBlock) {
         peers[id]?.speed = rate
