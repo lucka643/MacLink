@@ -70,9 +70,9 @@ struct WorkspaceView: View {
         }
     } detail: {
       GeometryReader { geo in
-        let span = CGFloat(sorted.count) * 66
-        let width = max(geo.size.width, sorted.isEmpty ? 0 : max(span, 580))
-        let height = max(geo.size.height, sorted.count < 3 ? 0 : max(span, 470))
+        let span = CGFloat(mesh.online.count) * 66
+        let width = max(geo.size.width, mesh.online.isEmpty ? 0 : max(span, 570))
+        let height = max(geo.size.height, mesh.online.count < 2 ? 0 : max(span, 480))
         ScrollView([.horizontal, .vertical]) {
           diagram(width: width, height: height)
             .frame(width: width, height: height)
@@ -152,104 +152,159 @@ struct WorkspaceView: View {
       Text(mesh.notice ?? "")
     }
   }
-  func point(_ i: Int, _ w: CGFloat, _ h: CGFloat) -> CGPoint {
-    let count = sorted.count
-    let a = Double(i) * 2 * .pi / Double(max(1, count)) + (count <= 2 ? 0 : -.pi / 2)
-    return CGPoint(x: w / 2 + cos(a) * (w / 2 - 90), y: h / 2 + sin(a) * (h / 2 - 80))
-  }
   func diagram(width w: CGFloat, height h: CGFloat) -> some View {
-    let center = CGPoint(x: sorted.count == 1 ? w * 0.24 : w / 2, y: h / 2)
+    let active = sorted.filter(\.online)
+    let layout = MapLayout(count: active.count + 1, w: w, h: h)
     return ZStack {
       GridPaper()
-      ForEach(Array(sorted.enumerated()), id: \.element.id) { i, p in
-        let end = point(i, w, h)
+      ForEach(Array(active.enumerated()), id: \.element.id) { i, peer in
+        let localPort = mesh.portByPeer[peer.id]
+        let remote = Topology.port(peer.device, Topology.report(peer.device, to: mesh.mapDevice))
         LinkLine(
-          peer: p, origin: center, end: end,
-          different: p.route == "Wi-Fi" && p.device.ssid != nil && mac.me.ssid != nil
-            && p.device.ssid != mac.me.ssid
-        )
+          route: peer.route, origin: layout.anchor(0, to: i + 1, port: localPort),
+          end: layout.anchor(i + 1, to: 0, port: remote), left: localPort, right: remote,
+          speed: peer.live ? peer.displaySpeed : nil, tint: peer.tint,
+          different: peer.route == "Wi-Fi" && peer.device.ssid != nil && mac.me.ssid != nil
+            && peer.device.ssid != mac.me.ssid)
       }
-      ForEach(Array(sorted.enumerated()), id: \.element.id) { i, p in
-        Button {
-          pick(p.id)
-        } label: {
-          MacNode(
-            device: p.device, tint: tint(p.id),
-            detail: p.online ? String(p.id.prefix(4)) : "Offline"
-          )
-          .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-          .overlay(
-            RoundedRectangle(cornerRadius: 18).stroke(
-              tint(p.id).opacity(selected == p.id ? 0.7 : 0.08)))
-        }.buttonStyle(.plain).position(point(i, w, h))
+      if active.count == 2 {
+        let a = active[0]
+        let b = active[1]
+        let ap = Topology.port(a.device, Topology.report(a.device, to: b.device))
+        let bp = Topology.port(b.device, Topology.report(b.device, to: a.device))
+        let route = Topology.between(a, b)
+        LinkLine(
+          route: route, origin: layout.anchor(1, to: 2, port: ap),
+          end: layout.anchor(2, to: 1, port: bp),
+          left: ap, right: bp,
+          different: route == "Wi-Fi" && a.device.ssid != nil && b.device.ssid != nil
+            && a.device.ssid != b.device.ssid)
       }
-      Button {
-        pick(mac.me.id)
-      } label: {
-        MacNode(
-          device: mac.me, tint: .green,
-          detail: mesh.network == .idle ? "This Mac" : "This Mac · " + String(mac.me.id.prefix(4)),
-          large: sorted.isEmpty
-        )
-        .padding(6).background(.background, in: RoundedRectangle(cornerRadius: 18))
-      }.buttonStyle(.plain).position(center)
-    }.animation(.snappy, value: sorted.map(\.id))
+      ForEach(Array(active.enumerated()), id: \.element.id) { i, p in
+        node(p.device, detail: String(p.id.prefix(4)), large: false).position(layout.point(i + 1))
+      }
+      node(
+        mac.me,
+        detail: mesh.network == .idle ? "This Mac" : "This Mac · " + String(mac.me.id.prefix(4)),
+        large: active.isEmpty
+      ).position(layout.point(0))
+    }.animation(.snappy, value: active.map(\.id))
+  }
+  func node(_ device: Device, detail: String, large: Bool) -> some View {
+    Button {
+      pick(device.id)
+    } label: {
+      MacNode(device: device, tint: tint(device.id), detail: detail, large: large)
+        .frame(width: large ? 210 : 156, height: large ? 174 : 122)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(
+          RoundedRectangle(cornerRadius: 18).stroke(
+            tint(device.id).opacity(selected == device.id ? 0.7 : 0.16)))
+    }.buttonStyle(.plain)
   }
 }
+
+struct MapLayout {
+  let count: Int
+  let w: CGFloat
+  let h: CGFloat
+  func point(_ index: Int) -> CGPoint {
+    let x = w / 2
+    let y = h / 2
+    if count == 2 {
+      return CGPoint(x: index == 0 ? x - min(260, x - 100) : x + min(260, x - 100), y: y)
+    }
+    if count == 3 {
+      let dx = min(285, x - 102)
+      let dy = min(215, y - 115)
+      return CGPoint(
+        x: index == 0 ? x : index == 1 ? x - dx : x + dx, y: index == 0 ? y - dy : y + dy)
+    }
+    if index == 0 { return CGPoint(x: x, y: y) }
+    let a = Double(index - 1) * 2 * .pi / Double(count - 1) - .pi / 2
+    return CGPoint(x: x + cos(a) * (x - 96), y: y + sin(a) * (y - 84))
+  }
+  func anchor(_ index: Int, to other: Int, port: Int?) -> CGPoint {
+    let p = point(index)
+    let offset: CGFloat = port == 1 ? -23 : port == 2 ? 23 : 0
+    if count == 2 || (count == 3 && index != 0 && other != 0) {
+      return CGPoint(x: p.x + (index < other ? 79 : -79), y: p.y + offset)
+    }
+    if count == 3 {
+      let side: CGFloat = (index == 0 ? other : index) == 1 ? -1 : 1
+      return CGPoint(x: p.x + side * 43 + offset * 0.55, y: p.y + (index == 0 ? 62 : -62))
+    }
+    let q = point(other)
+    let dx = q.x - p.x
+    let dy = q.y - p.y
+    let factor = max(abs(dx) / 79, abs(dy) / 62, 1)
+    return CGPoint(x: p.x + dx / factor, y: p.y + dy / factor)
+  }
+}
+
 struct LinkLine: View {
-  let peer: Peer
+  let route: String?
   let origin: CGPoint
   let end: CGPoint
-  let different: Bool
+  let left: Int?
+  let right: Int?
+  var speed: String? = nil
+  var tint: Color = .secondary
+  var different: Bool = false
   @State private var hovering = false
-  var wireless: Bool { peer.route == "Wi-Fi" }
-  var tip: String {
-    peer.route + " · " + peer.displaySpeed + (different ? " · Different Wi-Fi" : "")
+  private var wired: Bool { Channel.wired(route ?? "") }
+  private var label: String { route ?? "Unconfirmed" }
+  private var tip: String {
+    if route == nil { return "Waiting for both Macs to report their connection." }
+    let detail =
+      wired
+      ? " · Port \(left.map(String.init) ?? "?") to Port \(right.map(String.init) ?? "?")" : ""
+    return label + detail + (different ? " · Different Wi-Fi" : "")
+      + (speed.map { " · " + $0 } ?? "")
+  }
+  private func badge(_ port: Int?, at point: CGPoint, toward target: CGPoint) -> some View {
+    let dx = target.x - point.x
+    let dy = target.y - point.y
+    let length = max(hypot(dx, dy), 1)
+    return Text(port.map { "P\($0)" } ?? "?").font(.caption.weight(.semibold)).monospacedDigit()
+      .frame(width: 30, height: 20).background(.thickMaterial, in: Capsule())
+      .overlay(Capsule().stroke(Color.secondary.opacity(0.25)))
+      .position(x: point.x + dx * 24 / length, y: point.y + dy * 24 / length)
+      .help(port.map { "Port \($0)" } ?? "Port not identified")
   }
   var body: some View {
+    let color: Color =
+      different
+      ? .orange
+      : route == nil ? .secondary.opacity(0.5) : speed != nil ? tint : wired ? .teal : .secondary
+    let path = Path { p in
+      p.move(to: origin)
+      p.addLine(to: end)
+    }
     ZStack {
-      Path { p in
-        p.move(to: origin)
-        p.addLine(to: end)
-      }
-      .stroke(
-        peer.tint,
-        style: .init(
+      path.stroke(
+        color,
+        style: StrokeStyle(
           lineWidth: hovering ? 4 : 2.5, lineCap: .round,
-          dash: wireless || !peer.online ? [5, 7] : [])
+          dash: wired ? [] : route == nil ? [1, 8] : [5, 7])
       )
-      .contentShape(
-        Path { p in
-          p.move(to: origin)
-          p.addLine(to: end)
-        }.strokedPath(.init(lineWidth: 18))
-      )
-      .onHover { hovering = $0 }.help(tip)
-      SwiftUI.Group {
+      .contentShape(path.strokedPath(.init(lineWidth: 16))).onHover { hovering = $0 }.help(tip)
+      if wired {
+        badge(left, at: origin, toward: end)
+        badge(right, at: end, toward: origin)
+      }
+      HStack(spacing: 5) {
         Image(
-          systemName: !peer.online
-            ? "xmark"
+          systemName: route == nil
+            ? "questionmark.circle"
             : different
               ? "exclamationmark.triangle.fill"
-              : wireless
-                ? "wifi"
-                : peer.route == "Wired" || peer.route == "Wired bridge"
-                  ? "cable.connector" : "network"
-        )
-        .foregroundStyle(different ? Color.orange : peer.tint)
-        .padding(9).background(.regularMaterial, in: Circle())
-      }
-      .help(tip).accessibilityLabel(tip)
-      .onHover { hovering = $0 }
-      .overlay(alignment: .top) {
-        if hovering || peer.live || peer.online {
-          Text(hovering ? tip : peer.live ? peer.displaySpeed : peer.route).font(.callout)
-            .monospacedDigit().fixedSize()
-            .padding(8).background(
-              .thickMaterial, in: Capsule()
-            ).offset(y: -38).allowsHitTesting(false)
-        }
-      }.position(x: (origin.x + end.x) / 2, y: (origin.y + end.y) / 2)
+              : wired ? "cable.connector" : route == "Wi-Fi" ? "wifi" : "network"
+        ).foregroundStyle(color)
+        Text(speed ?? label).monospacedDigit()
+      }.font(.callout.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 7)
+        .background(.thickMaterial, in: Capsule()).fixedSize().help(tip).accessibilityLabel(tip)
+        .onHover { hovering = $0 }.position(x: (origin.x + end.x) / 2, y: (origin.y + end.y) / 2)
     }
   }
 }

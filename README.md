@@ -2,7 +2,7 @@
 
 A native SwiftUI connection map for Macs on the same local network.
 
-[Download MacLink 0.4.0 for Apple silicon](https://github.com/lucka643/MacLink/releases/download/v0.4.0/MacLink-0.4.0.dmg) · macOS 14 or later
+[Download MacLink 0.4.1 for Apple silicon](https://github.com/lucka643/MacLink/releases/download/v0.4.1/MacLink-0.4.1.dmg) · macOS 14 or later
 
 ## Connect
 
@@ -18,7 +18,8 @@ Reopen **MacLink → Access…** any time. Click an **On** button to switch that
 
 ## Reading the map
 
-- The map shows the network paths from this Mac. Solid lines indicate other paths including Ethernet and bridges. Dashed lines indicate Wi-Fi or a disconnected peer. An amber warning indicates different shared Wi-Fi names. A line doesn't prove a direct physical cable.
+- Two online Macs sit side by side. Three form a triangle. The third side requires both neighbours to report their direct connection. Update all three to 0.4.1 and trust each pair. Dotted means unconfirmed, dashed means Wi-Fi or another network, and solid means wired. A Wi-Fi route can coexist with a physical cable.
+- P1 and P2 identify the cable endpoints using the macOS USB controller mapping where available. A question mark means the port is ambiguous or unavailable. Turn on Ports & Accessories to share the port number. When connected, Macs share temporary link references and route types to reconstruct the triangle. Live Speed measures links from this Mac only.
 - Live Speed starts off. While on, an acknowledged stream measures local transfer throughput from this Mac to the selected peer. It can saturate the link. Switch it off to stop sending. Up to two 1 MiB blocks already in flight may finish. This is neither an ISP speed test nor a measure of unrelated apps’ traffic. Green is at least 500 Mbps, yellow is 80–499 Mbps, red is below 80 Mbps. These are app measurements, not the rated cable speed.
 - Connections shows a card for each USB-C port reported by macOS, followed by Wi-Fi. A port can show Empty, a cable, or the detected device and negotiated link rate. macOS may withhold a device name or a physical port number. On older systems MacLink falls back to available Thunderbolt information. To see another Mac’s ports, enable **Ports & Accessories** on that Mac. Wi-Fi shows Connected when the network name is private.
 - Two connected Macs can move an existing Wi-Fi connection to a wired route when Bonjour finds one and the peer connects successfully. Live Speed switches off on a route change. A port can show a device even when the map still shows Wi-Fi. A USB link rate is the reported hardware speed. Live Speed measures actual transfers.
@@ -47,6 +48,6 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 
 For Bonjour integration tests, add `MACLINK_BONJOUR_TEST=1` before the test command. The 3- and 10-node tests use separate local peers with synthetic metadata. Physical multi-Mac links and live Wi-Fi switching require separate hardware tests.
 
-For a local disk image, run `./script/build_and_run.sh --package`, install dmgbuild 2.0.0 in a virtual environment and run `dmgbuild -s script/dmg.py MacLink dist/MacLink-0.4.0.dmg`.
+For a local disk image, run `./script/build_and_run.sh --package`, install dmgbuild 2.0.0 in a virtual environment and run `dmgbuild -s script/dmg.py MacLink dist/MacLink-0.4.1.dmg`.
 
 For a release, increment the bundle build and marketing version in Info.plist, then run `script/release.sh` with dmgbuild on PATH and the original signing key in Keychain. Publish the generated disk image and signed appcast.xml together on the corresponding GitHub release.

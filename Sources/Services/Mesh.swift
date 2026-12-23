@@ -53,10 +53,16 @@ final class Mesh: ObservableObject {
   private var retryAfter = [NWEndpoint: Date]()
   private var socketsByID = [String: Channel]()
   private var local: Device
+  var mapDevice: Device { local }
+  private let sessionToken = UUID()
+  private var portMap = PortMapping.interfaces()
+  private var scopes = [String: Set<String>]()
+  @Published private(set) var portByPeer = [String: Int]()
   private var changing = false
   private var lastChange = Date.distantPast
   init(_ local: Device, identity: MacIdentity? = nil, preferences: AccessPreferences? = nil) {
     self.local = local
+    self.local.mapToken = sessionToken
     self.identity = identity
     self.preferences = preferences
     trusted = preferences?.trusted ?? []
@@ -64,7 +70,48 @@ final class Mesh: ObservableObject {
   var online: [Peer] { peers.values.filter(\.online).sorted { $0.id < $1.id } }
   func update(_ device: Device) {
     local = device
-    for s in socketsByID.values { s.post(Message(kind: .info, device: device)) }
+    local.mapToken = sessionToken
+    broadcast()
+  }
+  func refreshPorts() {
+    portMap = PortMapping.interfaces()
+    updatePorts()
+  }
+  private func updatePorts() {
+    var resolved = [String: Int]()
+    for (id, s) in socketsByID where s.connectedByWire {
+      let interfaces: Set<String>
+      if let name = s.scope?.name {
+        interfaces = [name]
+      } else if let path = s.socket.currentPath, path.availableInterfaces.count == 1,
+        let name = path.availableInterfaces.first?.name
+      {
+        interfaces = [name]
+      } else {
+        interfaces = scopes[id] ?? []
+      }
+      resolved[id] = PortMapping.resolve(interfaces, mapping: portMap, ports: physicalPorts)
+    }
+    // One physical connector cannot identify two distinct direct cables.
+    let unique = resolved.filter { _, port in resolved.values.filter { $0 == port }.count == 1 }
+    if portByPeer != unique { portByPeer = unique }
+  }
+  var physicalPorts: [CablePort] = []
+  private func broadcast() {
+    updatePorts()
+    let reports = online.compactMap { peer -> LinkReport? in
+      guard let token = peer.device.mapToken else { return nil }
+      return LinkReport(
+        destination: token, route: peer.route, port: local.portSharing ? portByPeer[peer.id] : nil)
+    }
+    for (id, s) in socketsByID {
+      var snapshot = local
+      if peers[id]?.device.mapToken != nil { snapshot.links = reports }
+      s.post(Message(kind: .info, device: snapshot))
+    }
+  }
+  private func linksChanged() {
+    DispatchQueue.main.async { [weak self] in self?.broadcast() }
   }
   func trust(_ name: String) {
     guard nearby.contains(name), identity?.sharedKey(for: name) != nil else { return }
@@ -145,15 +192,22 @@ final class Mesh: ObservableObject {
     guard browser != nil, let identity else { return }
     var links = [String: [NWBrowser.Result]]()
     var found = Set<String>()
+    scopes.removeAll()
     for r in results {
       guard case .service(let name, _, _, _) = r.endpoint else { continue }
       if name.hasPrefix("M-") {
         let other = String(name.dropFirst(2))
-        if other != identity.publicName, MacIdentity.peerKey(other) != nil { found.insert(other) }
+        if other != identity.publicName, MacIdentity.peerKey(other) != nil {
+          found.insert(other)
+          if trusted.contains(other) {
+            scopes[MacIdentity.peerID(other), default: []].formUnion(r.interfaces.map(\.name))
+          }
+        }
       } else if name.hasPrefix("L-") {
         links[name, default: []].append(r)
       }
     }
+    updatePorts()
     if nearby != found { nearby = found }
     endpoints.removeAll()
     for name in trusted.intersection(found) {
@@ -205,14 +259,15 @@ final class Mesh: ObservableObject {
   static func rank(_ interface: NWInterface) -> Int {
     if interface.type == .loopback { return 0 }
     if interface.name.hasPrefix("bridge") { return 1 }
-    if interface.type == .wiredEthernet { return 2 }
-    return interface.type == .wifi ? 3 : 4
+    if interface.type == .wiredEthernet { return interface.name.hasPrefix("anpi") ? 3 : 2 }
+    return interface.type == .wifi ? 4 : 5
   }
 
   private func routeChanged(_ s: Channel) {
     guard let id = s.peer, socketsByID[id] === s, peers[id]?.route != s.pathName else { return }
     setLive(id, false)
     peers[id]?.route = s.pathName
+    linksChanged()
   }
 
   func reconnect() {
@@ -241,7 +296,7 @@ final class Mesh: ObservableObject {
       }
       for endpoint in sorted {
         guard case .service(_, _, _, let interface) = endpoint else { continue }
-        let wired = interface.map { Self.rank($0) == 1 || Self.rank($0) == 2 } ?? false
+        let wired = interface.map { (1...3).contains(Self.rank($0)) } ?? false
         if current != nil && !wired { continue }
         if let retry = retryAfter[endpoint], retry > Date() { continue }
         let params = Group.parameters(code)
@@ -264,6 +319,8 @@ final class Mesh: ObservableObject {
     network = .idle
     results.removeAll()
     nearby.removeAll()
+    scopes.removeAll()
+    portByPeer.removeAll()
     for l in pairListeners.values { l.cancel() }
     pairListeners.removeAll()
     keys.removeAll()
@@ -305,6 +362,8 @@ final class Mesh: ObservableObject {
         self.peers[id]?.device.ports = []
         self.peers[id]?.device.cables = nil
         self.peers[id]?.device.wifiConnected = nil
+        self.peers[id]?.device.links = nil
+        self.linksChanged()
       }
     }
     s.onPacket = { [weak self, weak s] data in
@@ -348,6 +407,7 @@ final class Mesh: ObservableObject {
         retryAfter[s.socket.endpoint] = nil
         socketsByID[d.id] = s
         peers[d.id] = Peer(device: d, route: s.pathName)
+        linksChanged()
         s.stream.onStall = { [weak self, weak s] in
           guard let self, let s, self.socketsByID[d.id] === s else { return }
           self.setLive(d.id, false)

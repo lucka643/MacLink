@@ -96,11 +96,13 @@ final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
       d.ssid = nil
       d.target = nil
     }
+    mesh.physicalPorts = me.cables ?? []
     mesh.update(d)
   }
   func refresh() {
     let ports = CableReader.read()
     if ports != me.cables { me.cables = ports }
+    mesh.refreshPorts()
     refreshNetwork()
     guard !scanning else {
       rescan = true

@@ -167,6 +167,13 @@ final class DiscoveryTests: XCTestCase {
     }
     XCTAssertTrue(group.allSatisfy { $0.online.allSatisfy { !$0.live && $0.speed == nil } })
     if count == 3 {
+      XCTAssertTrue(
+        spin(3) {
+          group.allSatisfy { m in
+            let peers = m.online
+            return peers.count == 2 && Topology.between(peers[0], peers[1]) != nil
+          }
+        })
       group[0].stop()
       XCTAssertTrue(spin(4) { group[1].online.count == 1 })
       group[0] = create(0)

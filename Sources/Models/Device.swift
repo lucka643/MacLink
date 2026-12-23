@@ -13,6 +13,8 @@ struct Device: Codable, Identifiable {
   var ports: [String] = []
   var cables: [CablePort]?
   var canHandoff: Bool?
+  var mapToken: UUID?
+  var links: [LinkReport]?
   var attachedCables: [CablePort] { (cables ?? []).filter(\.active) }
   var route = "Checking…"
   var ssid: String?
