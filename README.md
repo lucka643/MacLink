@@ -2,7 +2,7 @@
 
 A native SwiftUI connection map for Macs on the same local network.
 
-[Download MacLink 0.3 for Apple silicon](https://github.com/lucka643/MacLink/releases/download/v0.3.0/MacLink-0.3.0.dmg) · macOS 14 or later
+[Download MacLink 0.3.1 for Apple silicon](https://github.com/lucka643/MacLink/releases/download/v0.3.1/MacLink-0.3.1.dmg) · macOS 14 or later
 
 ## Connect
 
@@ -42,6 +42,6 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 
 For Bonjour integration tests, add `MACLINK_BONJOUR_TEST=1` before the test command. The 3- and 10-node tests use separate local peers with synthetic metadata. Physical multi-Mac links and live Wi-Fi switching require separate hardware tests.
 
-For a local disk image, run `./script/build_and_run.sh --package`, install dmgbuild 2.0.0 in a virtual environment and run `dmgbuild -s script/dmg.py MacLink dist/MacLink-0.3.0.dmg`.
+For a local disk image, run `./script/build_and_run.sh --package`, install dmgbuild 2.0.0 in a virtual environment and run `dmgbuild -s script/dmg.py MacLink dist/MacLink-0.3.1.dmg`.
 
 For a release, increment the bundle build and marketing version in Info.plist, then run `script/release.sh` with dmgbuild on PATH and the original signing key in Keychain. Publish the generated disk image and signed appcast.xml together on the corresponding GitHub release.
