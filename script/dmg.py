@@ -1,0 +1,13 @@
+files = ["dist/MacLink.app"]
+symlinks = {"Applications": "/Applications"}
+icon_locations = {"MacLink.app": (148, 104), "Applications": (492, 104)}
+background = "builtin-arrow"
+window_rect = ((260, 270), (640, 240))
+show_toolbar = False
+show_status_bar = False
+show_pathbar = False
+show_sidebar = False
+icon_size = 96
+text_size = 14
+default_view = "icon-view"
+format = "UDZO"

@@ -1,0 +1,40 @@
+# MacLink
+
+A native SwiftUI connection map for Macs on the same local network.
+
+[Download MacLink 0.1 for Apple silicon](https://github.com/lucka643/MacLink/releases/download/v0.1.0/MacLink-0.1.0.dmg) · macOS 14 or later
+
+## Connect
+
+1. Open the disk image and drag MacLink to Applications on each Mac. The preview is ad hoc signed and isn't notarised. macOS may block it. See [Apple’s guide to opening downloaded apps](https://support.apple.com/en-nz/102445) or build from source below.
+2. On one Mac, click **+ → Create Group** and copy the group code. Allow local network access if prompted.
+3. On the others, choose **Join Group** and paste that code. Allow incoming connections for MacLink if macOS prompts. Each Mac needs a network path with Bonjour discovery. A USB-C charging or monitor cable alone won't create one.
+4. Select a Mac to see its details. Hover over a link for the latest speed. Click its symbol to test again. The green computer always represents this Mac.
+
+## Reading the map
+
+- The map shows the network paths from this Mac. Solid lines indicate other paths including Ethernet and bridges. Dashed lines indicate Wi-Fi or a disconnected peer. An amber warning indicates different shared Wi-Fi names. A line doesn't prove a direct physical cable.
+- A 1 MiB transfer and acknowledgement estimates short-transfer throughput in each direction on connection. Green is at least 500 Mbps, yellow is 80–499 Mbps, red is below 80 Mbps. These are app measurements, not the rated cable speed.
+- The inspector reads macOS hardware information, reported USB peripherals, Thunderbolt links and power adapters. “No link” means no reported Thunderbolt link. Power, USB and video can use that connector separately. Some devices, passive cables and physical port assignments aren't exposed by macOS.
+- One session can have multiple Macs without a fixed count limit. Each pair maintains a connection. Traffic increases as the group grows.
+
+## Sharing
+
+Only use a code with people you trust. Members with the session code on the local network share model details, connection type and link tests over encrypted connections. Accessory names and Wi-Fi names are optional. Wi-Fi names require Location Services permission on supported versions of macOS. The app does not request coordinates. No account or cloud server is needed.
+
+To allow a Wi-Fi switch, use **Manage Group** on the target Mac, turn on Wi-Fi name sharing and choose a saved network under **Allow remote switch to**. All group members can then ask that Mac to switch to that network. No password is sent. Switching can disconnect the Mac. Availability depends on macOS exposing the saved profile, network reachability and local permissions. Leave remote switching off unless needed.
+
+Leaving the group or quitting disconnects this Mac. Codes are session-only. To revoke an exposed code, leave on all Macs and create a new group. This preview maps connections only. It does not pool compute or start jobs.
+
+## Build
+
+Use full Xcode with its macOS SDK. There are no external app dependencies.
+
+```sh
+./script/build_and_run.sh --verify
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+```
+
+For Bonjour integration tests, add `MACLINK_BONJOUR_TEST=1` before the test command. The 3- and 10-node tests use separate local peers with synthetic metadata. Physical multi-Mac links and live Wi-Fi switching require separate hardware tests.
+
+To package, run `./script/build_and_run.sh --package`, install dmgbuild 2.0.0 in a virtual environment and run `dmgbuild -s script/dmg.py MacLink dist/MacLink-0.1.0.dmg`.
