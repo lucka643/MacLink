@@ -39,7 +39,8 @@ struct Peer: Identifiable {
     guard live else { return "Off" }
     guard let speed else { return "Measuring…" }
     return speed >= 1000
-      ? String(format: "%.2f Gbps", speed / 1000) : String(format: "%.1f Mbps", speed)
+      ? String(format: "%.2f Gbps", speed / 1000)
+      : String(format: speed >= 10 ? "%.0f Mbps" : "%.1f Mbps", speed)
   }
   var tint: Color {
     guard online, let speed else { return .secondary }

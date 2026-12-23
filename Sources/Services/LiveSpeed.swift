@@ -8,6 +8,7 @@ final class LiveSpeed {
   private var discard = 0
   private var since: Double = 0
   private var bytes = 0
+  private var average = ThroughputWindow()
   private var lastAck: Double = 0
   private var generation = 0
   var onStall: () -> Void = {}
@@ -20,6 +21,7 @@ final class LiveSpeed {
     since = ProcessInfo.processInfo.systemUptime
     lastAck = since
     bytes = 0
+    average = ThroughputWindow()
     discard = pending
     fill(send)
     watchdog(generation, after: 15)
@@ -51,12 +53,12 @@ final class LiveSpeed {
     bytes += Channel.probeSize
     let elapsed = lastAck - since
     // Coalesce UI changes only. The wire stream does not pause or use a polling timer.
-    guard elapsed >= 0.18 else { return nil }
+    guard elapsed >= 0.5 else { return nil }
     defer {
       bytes = 0
       since = lastAck
     }
-    return Double(bytes) * 8 / elapsed / 1e6
+    return average.record(bytes: bytes, duration: elapsed)
   }
 
   private func watchdog(_ token: Int, after delay: Double) {
@@ -70,5 +72,30 @@ final class LiveSpeed {
         onStall()
       }
     }
+  }
+}
+
+/// Measure bytes per elapsed second, including the appropriate fraction
+/// of the oldest interval. Slow acknowledgements count for their full duration.
+struct ThroughputWindow {
+  private var samples: [(duration: Double, bytes: Double)] = []
+  mutating func record(bytes: Int, duration: Double) -> Double {
+    precondition(duration > 0)
+    samples.append((duration, Double(bytes)))
+    var remaining = 3.0
+    var total = 0.0
+    var seconds = 0.0
+    for i in samples.indices.reversed() {
+      let sample = samples[i]
+      let used = min(remaining, sample.duration)
+      seconds += used
+      total += sample.bytes * (used / sample.duration)
+      remaining -= used
+      if remaining <= 0 {
+        samples.removeFirst(i)
+        break
+      }
+    }
+    return total * 8 / seconds / 1e6
   }
 }

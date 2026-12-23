@@ -4,6 +4,18 @@ import XCTest
 @testable import MacLink
 
 final class MacLinkTests: XCTestCase {
+  func testSharedRollingSpeed() {
+    var w = ThroughputWindow()
+    XCTAssertEqual(w.record(bytes: 20_000_000, duration: 0.5), 320, accuracy: 0.01)
+    XCTAssertEqual(w.record(bytes: 20_000_000, duration: 1), 213.333, accuracy: 0.01)
+    XCTAssertEqual(w.record(bytes: 80_000_000, duration: 2), 266.667, accuracy: 0.01)
+    XCTAssertEqual(w.record(bytes: 40_000_000, duration: 1), 320, accuracy: 0.01)
+    XCTAssertEqual(w.record(bytes: 5_000_000, duration: 4), 10, accuracy: 0.01)
+    var p = Peer(device: Device(id: "Test"), route: "Wired", speed: 322.49, live: true)
+    XCTAssertEqual(p.displaySpeed, "322 Mbps")
+    p.speed = 2.34
+    XCTAssertEqual(p.displaySpeed, "2.3 Mbps")
+  }
   func testInventory() {
     let data: [String: [Inventory.Row]] = [
       "SPThunderboltDataType": [
