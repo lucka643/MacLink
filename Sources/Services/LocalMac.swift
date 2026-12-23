@@ -18,6 +18,8 @@ final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
   private let location = CLLocationManager()
   private var timer: Timer?
   private var ticks = 0
+  private var cables: CableMonitor?
+  private var rescan = false
   override init() {
     let local = Device.read(UUID().uuidString)
     me = local
@@ -30,12 +32,16 @@ final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
       self?.refreshNetwork()
     }
     path.start(queue: .main)
+    cables = CableMonitor { [weak self] in
+      self?.refresh()
+      self?.mesh.reconnect()
+    }
     refresh()
     timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
       guard let self else { return }
       self.ticks += 1
       self.mesh.reconnect()
-      if self.ticks % 3 == 0 { self.refresh() } else { self.refreshNetwork() }
+      if self.ticks % 15 == 0 { self.refresh() } else { self.refreshNetwork() }
     }
   }
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -54,6 +60,8 @@ final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
   }
   func refreshNetwork() {
+    let connected = Inventory.wifiConnected()
+    if me.wifiConnected != connected { me.wifiConnected = connected }
     let ssid = shareWiFi && permitted ? Inventory.ssid() : nil
     if me.ssid != ssid { me.ssid = ssid }
     if !permitted { me.target = nil }
@@ -66,7 +74,10 @@ final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
   func publish() {
     var d = me
     d.portSharing = sharePorts
-    if !sharePorts { d.ports = [] }
+    if !sharePorts {
+      d.ports = []
+      d.cables = nil
+    }
     if !shareWiFi {
       d.ssid = nil
       d.target = nil
@@ -74,15 +85,26 @@ final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
     mesh.update(d)
   }
   func refresh() {
+    let ports = CableReader.read()
+    if ports != me.cables { me.cables = ports }
     refreshNetwork()
-    guard !scanning else { return }
+    guard !scanning else {
+      rescan = true
+      return
+    }
     scanning = true
     DispatchQueue.global(qos: .utility).async { [weak self] in
       let ports = Inventory.ports()
       DispatchQueue.main.async {
-        self?.me.ports = ports
-        self?.scanning = false
-        self?.publish()
+        guard let self else { return }
+        self.scanning = false
+        if self.rescan {
+          self.rescan = false
+          self.refresh()
+          return
+        }
+        self.me.ports = ports
+        self.publish()
       }
     }
   }

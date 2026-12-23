@@ -154,3 +154,69 @@ final class DiscoveryTests: XCTestCase {
     subscriptions.forEach { $0.cancel() }
   }
 }
+
+extension MacLinkTests {
+  func testPlugUnplugAndPortIdentity() throws {
+    var properties: [String: Any] = [
+      "PortDescription": "Port-USB-C@1", "PortNumber": 1, "ConnectionActive": true,
+      "TransportsActive": ["CC", "USB2"],
+    ]
+    var transport: [String: Any] = [
+      "ParentBuiltInPortNumber": 2, "ParentPortTypeDescription": "USB-C", "Product": "MacBook Pro",
+      "DataRateDescription": "480 Mbps (High Speed)", "TransportTypeDescription": "USB2",
+      "SerialNumber": "never-export",
+    ]
+    var port = try XCTUnwrap(CablePort(properties: properties))
+    port.identify(transport)
+    XCTAssertEqual(port.summary, "USB 2")
+    transport["ParentBuiltInPortNumber"] = 1
+    port.identify(transport)
+    XCTAssertEqual(port.summary, "MacBook Pro")
+    if #available(macOS 26, *) {
+      XCTAssertEqual(port.symbol, "macbook.sizes")
+    } else {
+      XCTAssertEqual(port.symbol, "macbook")
+    }
+    XCTAssertEqual(port.detail, "USB 2 · 480 Mbps")
+    let encoded = try JSONEncoder().encode(port)
+    XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("never-export"))
+    XCTAssertEqual(try JSONDecoder().decode(CablePort.self, from: encoded), port)
+    properties["ConnectionActive"] = false
+    var unplugged = try XCTUnwrap(CablePort(properties: properties))
+    unplugged.identify(transport)
+    XCTAssertEqual(unplugged.summary, "Empty")
+    XCTAssertEqual(unplugged.symbol, "cable.connector.slash")
+    XCTAssertNil(unplugged.detail)
+  }
+  func testCableOnlyAndBlocked() throws {
+    var p: [String: Any] = [
+      "PortDescription": "Port-USB-C@2", "PortNumber": 2, "ConnectionActive": true,
+      "TransportsActive": ["CC"],
+    ]
+    XCTAssertEqual(CablePort(properties: p)?.summary, "Cable detected")
+    p["TransportsActive"] = ["CIO", "USB2"]
+    XCTAssertEqual(CablePort(properties: p)?.summary, "Thunderbolt / USB4")
+    p["TransportsUnauthorized"] = ["CIO"]
+    XCTAssertEqual(CablePort(properties: p)?.summary, "Check accessory access")
+    p["PortDescription"] = "Port-HDMI@2"
+    XCTAssertNil(CablePort(properties: p))
+  }
+  func testWirelessStatusIndependentOfRoute() {
+    var d = Device(id: "test")
+    d.route = "Wired"
+    d.wifiConnected = false
+    XCTAssertEqual(d.wifiSummary, "None")
+    d.wifiConnected = true
+    XCTAssertEqual(d.wifiSummary, "Connected")
+    d.ssid = "Example"
+    XCTAssertEqual(d.wifiSummary, "Example")
+  }
+  func testWirePreference() {
+    XCTAssertTrue(Channel.canPromote(from: "Wi-Fi", to: "Wired"))
+    XCTAssertTrue(Channel.canPromote(from: "Network", to: "Wired bridge"))
+    XCTAssertFalse(Channel.canPromote(from: "Wi-Fi", to: "Network"))
+    XCTAssertFalse(Channel.canPromote(from: "Local", to: "Wired"))
+    XCTAssertFalse(Channel.canPromote(from: "Wired", to: "Wi-Fi"))
+    XCTAssertFalse(Channel.canPromote(from: "Wired bridge", to: "Wired"))
+  }
+}

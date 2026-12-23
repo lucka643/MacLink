@@ -44,6 +44,14 @@ enum Group {
 final class Channel {
   let socket: NWConnection
   let expected: String?
+  let scope: NWInterface?
+  var onRoute: () -> Void = {}
+  private var wasWired = false
+  var connectedByWire: Bool { wasWired || Self.wired(pathName) }
+  static func wired(_ route: String) -> Bool { route == "Wired" || route == "Wired bridge" }
+  static func canPromote(from: String, to: String) -> Bool {
+    !wired(from) && from != "Local" && wired(to)
+  }
   var peer: String?
   let stream = LiveSpeed()
   private static let speedPacket = Data([0, 16, 0, 0]) + Data(repeating: 0, count: probeSize)
@@ -59,14 +67,20 @@ final class Channel {
     guard let p = socket.currentPath else { return "Network" }
     if p.usesInterfaceType(.wifi) { return "Wi-Fi" }
     if p.usesInterfaceType(.wiredEthernet) {
-      if p.availableInterfaces.contains(where: { $0.name.hasPrefix("bridge") }) {
+      if scope?.name.hasPrefix("bridge") == true
+        || (p.availableInterfaces.count == 1
+          && p.availableInterfaces.first?.name.hasPrefix("bridge") == true)
+      {
         return "Wired bridge"
       }
       return "Wired"
     }
-    return p.usesInterfaceType(.loopback) ? "Local" : "Network"
+    if p.usesInterfaceType(.loopback) { return "Local" }
+    if let scope, scope.name.hasPrefix("bridge") { return "Wired bridge" }
+    return "Network"
   }
-  init(_ socket: NWConnection, expected: String? = nil) {
+  init(_ socket: NWConnection, expected: String? = nil, scope: NWInterface? = nil) {
+    self.scope = scope
     self.socket = socket
     self.expected = expected
   }
@@ -75,11 +89,25 @@ final class Channel {
       guard let self, !closed else { return }
       switch state {
       case .ready:
+        wasWired = Self.wired(pathName)
         onReady()
         receive(4, header: true)
       case .failed, .cancelled: stop()
       default: break
       }
+    }
+    socket.pathUpdateHandler = { [weak self] path in
+      guard let self, !closed else { return }
+      if path.status == .satisfied && pathName != "Network" {
+        wasWired = Self.wired(pathName)
+        onRoute()
+      } else if wasWired && path.status == .unsatisfied {
+        stop()
+      }
+    }
+    socket.viabilityUpdateHandler = { [weak self] viable in
+      guard let self, peer != nil, !closed else { return }
+      if !viable && connectedByWire { stop() } else { onRoute() }
     }
     socket.start(queue: .main)
     DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in

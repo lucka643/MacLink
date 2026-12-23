@@ -14,6 +14,8 @@ cp .build/release/MacLink "$app/Contents/MacOS/"
 cp Info.plist "$app/Contents/"
 ditto .build/release/Sparkle.framework "$app/Contents/Frameworks/Sparkle.framework"
 cp .build/artifacts/maclink/Sparkle/LICENSE "$app/Contents/Resources/Sparkle-LICENSE.txt"
+swift script/icon.swift
+iconutil -c icns .build/MacLink.iconset -o "$app/Contents/Resources/AppIcon.icns"
 codesign --force -s - "$app"
 codesign --verify --deep --strict "$app"
 launch(){ open -n "$app" --args ${MACLINK_ARGS:-}; }

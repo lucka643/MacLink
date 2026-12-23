@@ -27,7 +27,9 @@ enum Inventory {
       guard depth < 6 else { return [] }
       return (item["_items"] as? [Row] ?? []).prefix(24).flatMap { child -> [String] in
         let n = child["device_name_key"] as? String ?? child["_name"] as? String ?? "Accessory"
-        return [String(n.prefix(65))] + names(child, depth: depth + 1)
+        let speed = child["USBDeviceKeyLinkSpeed"] as? String
+        let suffix = speed.map { " · " + String($0.prefix(24)) } ?? ""
+        return [String(n.prefix(65)) + suffix] + names(child, depth: depth + 1)
       }
     }
     for bus in obj["SPThunderboltDataType"] ?? [] {
@@ -61,6 +63,11 @@ enum Inventory {
     if path.usesInterfaceType(.wiredEthernet) { return "Wired" }
     if path.usesInterfaceType(.cellular) { return "Cellular" }
     return "Network"
+  }
+  static func wifiConnected() -> Bool? {
+    guard let wifi = CWWiFiClient.shared().interface() else { return nil }
+    if !wifi.powerOn() { return false }
+    return wifi.transmitRate() > 0 || wifi.wlanChannel() != nil
   }
   static func ssid() -> String? {
     CWWiFiClient.shared().interface()?.ssid()

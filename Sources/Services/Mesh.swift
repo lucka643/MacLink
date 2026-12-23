@@ -41,7 +41,8 @@ final class Mesh: ObservableObject {
   private var browser: NWBrowser?
   private var listener: NWListener?
   private var sockets: [Channel] = []
-  private var endpoints = [String: NWEndpoint]()
+  private var endpoints = [String: [NWEndpoint]]()
+  private var retryAfter = [NWEndpoint: Date]()
   private var socketsByID = [String: Channel]()
   private var local: Device
   private var changing = false
@@ -105,11 +106,25 @@ final class Mesh: ObservableObject {
           else { continue }
           let id = String(name.dropFirst(tag.count + 1))
           guard UUID(uuidString: id) != nil, id < self.local.id else { continue }
-          let preferred =
-            r.interfaces.first { $0.type == .loopback }
-            ?? r.interfaces.first { $0.type == .wiredEthernet }
-          self.endpoints[id] = .service(
-            name: name, type: type, domain: domain, interface: preferred)
+          // A Bonjour service can be advertised on both Wi-Fi and USB Ethernet.
+          // Keep every usable path, including a fallback if the cable fails.
+          let loop = r.interfaces.first { $0.type == .loopback }
+          let candidates =
+            loop.map { [$0] }
+            ?? r.interfaces.sorted { a, b in
+              Self.rank(a) < Self.rank(b)
+            }
+          for interface in candidates {
+            let ep = NWEndpoint.service(
+              name: name, type: type, domain: domain, interface: interface)
+            if self.endpoints[id]?.contains(ep) != true {
+              self.endpoints[id, default: []].append(ep)
+            }
+          }
+          if candidates.isEmpty { self.endpoints[id, default: []].append(r.endpoint) }
+        }
+        self.retryAfter = self.retryAfter.filter { e in
+          self.endpoints.values.contains { $0.contains(e.key) }
         }
         self.reconnect()
       }
@@ -119,17 +134,54 @@ final class Mesh: ObservableObject {
       notice = "Couldn’t open the local connection."
     }
   }
+  static func rank(_ interface: NWInterface) -> Int {
+    if interface.type == .loopback { return 0 }
+    if interface.name.hasPrefix("bridge") { return 1 }
+    if interface.type == .wiredEthernet { return 2 }
+    return interface.type == .wifi ? 3 : 4
+  }
+
+  private func routeChanged(_ s: Channel) {
+    guard let id = s.peer, socketsByID[id] === s, peers[id]?.route != s.pathName else { return }
+    setLive(id, false)
+    peers[id]?.route = s.pathName
+  }
+
   func reconnect() {
     guard let code else { return }
-    for (id, endpoint) in endpoints
-    where !sockets.contains(where: { $0.expected == id || $0.peer == id }) {
-      let c = NWConnection(to: endpoint, using: Group.parameters(code))
-      attach(Channel(c, expected: id))
-    }
-    for (id, c) in socketsByID where peers[id]?.route != c.pathName {
-      peers[id]?.route = c.pathName
-      peers[id]?.speed = nil
-      setLive(id, false)
+    for (id, options) in endpoints {
+      let current = socketsByID[id]
+      if let current,
+        current.connectedByWire || current.pathName == "Local"
+          || peers[id]?.device.canHandoff != true
+      {
+        continue
+      }
+      guard !sockets.contains(where: { $0.expected == id && $0.peer == nil }) else { continue }
+      let sorted = options.sorted { a, b in
+        guard case .service(_, _, _, let x) = a, case .service(_, _, _, let y) = b else {
+          return false
+        }
+        return (x.map(Self.rank) ?? 5) < (y.map(Self.rank) ?? 5)
+      }
+      for endpoint in sorted {
+        guard case .service(_, _, _, let interface) = endpoint else { continue }
+        let wired = interface.map { Self.rank($0) == 1 || Self.rank($0) == 2 } ?? false
+        if current != nil && !wired { continue }
+        if let retry = retryAfter[endpoint], retry > Date() { continue }
+        let params = Group.parameters(code)
+        if let interface { params.requiredInterface = interface }
+        let channel = Channel(
+          NWConnection(to: endpoint, using: params), expected: id, scope: interface)
+        attach(channel)
+        if wired {
+          // A dead scoped route must not strand an otherwise reachable peer.
+          DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak channel] in
+            if channel?.peer == nil { channel?.stop() }
+          }
+        }
+        break
+      }
     }
   }
   func stop() {
@@ -139,12 +191,16 @@ final class Mesh: ObservableObject {
     listener?.cancel()
     listener = nil
     endpoints.removeAll()
+    retryAfter.removeAll()
     for s in sockets { s.stop() }
     peers.removeAll()
     status = "This Mac only"
   }
   func attach(_ s: Channel) {
     sockets.append(s)
+    s.onRoute = { [weak self, weak s] in
+      if let s { self?.routeChanged(s) }
+    }
     s.onReady = { [weak self, weak s] in
       guard let self, let s else { return }
       s.post(Message(kind: .info, device: self.local))
@@ -152,6 +208,12 @@ final class Mesh: ObservableObject {
     s.onClose = { [weak self, weak s] in
       guard let self, let s else { return }
       self.sockets.removeAll { $0 === s }
+      if s.expected != nil, self.code != nil {
+        if s.peer == nil || s.connectedByWire {
+          self.retryAfter[s.socket.endpoint] = Date().addingTimeInterval(8)
+        }
+        DispatchQueue.main.async { [weak self] in self?.reconnect() }
+      }
       if let id = s.peer, self.socketsByID[id] === s {
         self.socketsByID[id] = nil
         self.peers[id]?.online = false
@@ -160,6 +222,8 @@ final class Mesh: ObservableObject {
         self.peers[id]?.device.ssid = nil
         self.peers[id]?.device.target = nil
         self.peers[id]?.device.ports = []
+        self.peers[id]?.device.cables = nil
+        self.peers[id]?.device.wifiConnected = nil
       }
     }
     s.onPacket = { [weak self, weak s] data in
@@ -181,13 +245,26 @@ final class Mesh: ObservableObject {
       guard let d = m.device, UUID(uuidString: d.id) != nil, d.id != local.id,
         d.id == (s.expected ?? d.id), d.id == (s.peer ?? d.id),
         d.ports.count <= 64, d.name.count <= 80, (d.target?.utf8.count ?? 0) <= 32,
-        socketsByID[d.id] == nil || socketsByID[d.id] === s
+        (d.cables?.count ?? 0) <= 32
       else {
         s.stop()
         return
       }
+      if let old = socketsByID[d.id], old !== s {
+        guard s.peer == nil, d.canHandoff == true,
+          Channel.canPromote(from: old.pathName, to: s.pathName)
+        else {
+          s.stop()
+          return
+        }
+        // The replacement channel has authenticated and supplied the expected identity.
+        // Stop the old stream before swapping. Never silently run a speed test on Wi-Fi.
+        socketsByID[d.id] = s
+        old.stop()
+      }
       if s.peer == nil {
         s.peer = d.id
+        retryAfter[s.socket.endpoint] = nil
         socketsByID[d.id] = s
         peers[d.id] = Peer(device: d, route: s.pathName)
         s.stream.onStall = { [weak self, weak s] in

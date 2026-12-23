@@ -11,12 +11,21 @@ struct Device: Codable, Identifiable {
   var storage = "—"
   var os = "—"
   var ports: [String] = []
+  var cables: [CablePort]?
+  var canHandoff: Bool?
+  var attachedCables: [CablePort] { (cables ?? []).filter(\.active) }
   var route = "Checking…"
   var ssid: String?
+  var wifiConnected: Bool?
+  var wifiSummary: String {
+    if let ssid, !ssid.isEmpty { return ssid }
+    if route == "Wi-Fi" || wifiConnected == true { return "Connected" }
+    return wifiConnected == false || route == "Offline" ? "None" : "Unknown"
+  }
   var target: String?
   var portSharing = false
   var symbol: String {
-    if name.contains("Book") { return "laptopcomputer" }
+    if name.contains("MacBook") { return chip == "Apple M1" ? "macbook.gen1" : "macbook" }
     if name.contains("mini") { return "macmini" }
     if name.contains("Studio") { return "macstudio" }
     if name == "Mac Pro" { return "macpro.gen3" }
@@ -24,6 +33,7 @@ struct Device: Codable, Identifiable {
   }
   static func read(_ id: String) -> Device {
     var d = Device(id: id)
+    d.canHandoff = true
     let product = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product")
     if product != 0 {
       defer { IOObjectRelease(product) }

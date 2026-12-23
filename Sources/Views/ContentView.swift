@@ -56,7 +56,9 @@ struct WorkspaceView: View {
               setup = true
             } label: {
               Label(
-                mesh.code == nil ? "Connect Macs…" : "Manage Group…", systemImage: "plus.circle"
+                mesh.code == nil ? "Connect Macs…" : "Manage Group…",
+                systemImage: mac.me.name.contains("MacBook")
+                  ? CablePort.macPairSymbol : "plus.circle"
               ).frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain)
             Label(
@@ -76,6 +78,23 @@ struct WorkspaceView: View {
             .frame(width: width, height: height)
         }.defaultScrollAnchor(.center)
       }
+      .overlay(alignment: .bottom) {
+        if !info && !mac.me.attachedCables.isEmpty {
+          HStack(spacing: 14) {
+            ForEach(mac.me.attachedCables) { port in
+              Label("Port \(port.id) · \(port.summary)", systemImage: port.symbol)
+                .font(.callout.weight(.medium))
+            }
+          }.padding(.horizontal, 16).padding(.vertical, 9).background(
+            .regularMaterial, in: Capsule()
+          )
+          .help("Physical cables on this Mac. Map lines show the actual network route.").padding(
+            .bottom, 14
+          )
+          .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+      }
+      .animation(.snappy, value: mac.me.cables)
       .navigationTitle("Connections")
       .inspector(isPresented: $info) {
         Detail(
@@ -137,7 +156,8 @@ struct WorkspaceView: View {
         let end = point(i, w, h)
         LinkLine(
           peer: p, origin: center, end: end,
-          different: p.device.ssid != nil && mac.me.ssid != nil && p.device.ssid != mac.me.ssid
+          different: p.route == "Wi-Fi" && p.device.ssid != nil && mac.me.ssid != nil
+            && p.device.ssid != mac.me.ssid
         )
       }
       ForEach(Array(sorted.enumerated()), id: \.element.id) { i, p in
@@ -199,7 +219,13 @@ struct LinkLine: View {
       SwiftUI.Group {
         Image(
           systemName: !peer.online
-            ? "xmark" : different ? "exclamationmark.triangle.fill" : wireless ? "wifi" : "network"
+            ? "xmark"
+            : different
+              ? "exclamationmark.triangle.fill"
+              : wireless
+                ? "wifi"
+                : peer.route == "Wired" || peer.route == "Wired bridge"
+                  ? "cable.connector" : "network"
         )
         .foregroundStyle(different ? Color.orange : peer.tint)
         .padding(9).background(.regularMaterial, in: Circle())
@@ -207,8 +233,9 @@ struct LinkLine: View {
       .help(tip).accessibilityLabel(tip)
       .onHover { hovering = $0 }
       .overlay(alignment: .top) {
-        if hovering || peer.live {
-          Text(hovering ? tip : peer.displaySpeed).font(.callout).monospacedDigit().fixedSize()
+        if hovering || peer.live || peer.online {
+          Text(hovering ? tip : peer.live ? peer.displaySpeed : peer.route).font(.callout)
+            .monospacedDigit().fixedSize()
             .padding(8).background(
               .thickMaterial, in: Capsule()
             ).offset(y: -38).allowsHitTesting(false)

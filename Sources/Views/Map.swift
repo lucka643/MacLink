@@ -63,9 +63,47 @@ struct Detail: View {
           }
         }
       }
-      Section("Network") {
-        Label(device.route, systemImage: device.route == "Wi-Fi" ? "wifi" : "network")
-        if let ssid = device.ssid { LabeledContent("Wi-Fi", value: ssid) }
+      if peer?.online != false, let ports = device.cables, !ports.isEmpty {
+        ForEach(ports) { port in
+          Section {
+            ConnectionBox(
+              title: "Port \(port.id)", symbol: port.symbol, value: port.summary,
+              detail: port.detail, active: port.active)
+          } header: {
+            if port.id == ports.first?.id { Text("Connections") }
+          }
+        }
+      } else {
+        Section("Connections") {
+          if peer?.online == false {
+            Text("Disconnected").foregroundStyle(.secondary)
+          } else if peer != nil && !device.portSharing {
+            Text("Ports not shared").foregroundStyle(.secondary)
+          } else {
+            ForEach(device.ports.indices, id: \.self) { i in
+              let line = device.ports[i]
+              let parts = line.components(separatedBy: " · ")
+              if parts.first?.hasPrefix("Thunderbolt ") == true {
+                let n = parts[0].replacingOccurrences(of: "Thunderbolt ", with: "")
+                ConnectionBox(
+                  title: "Port " + n, symbol: "cable.connector",
+                  value: parts.last == "No link" ? "No Thunderbolt link" : parts.last ?? "Unknown",
+                  active: parts.last != "No link")
+              }
+            }
+            if !device.ports.contains(where: { $0.hasPrefix("Thunderbolt ") }) {
+              Text(device.ports.isEmpty ? "Checking ports…" : "Port details unavailable")
+                .foregroundStyle(.secondary)
+            }
+          }
+        }
+      }
+      Section {
+        ConnectionBox(
+          title: "Wi-Fi", symbol: device.wifiSummary == "None" ? "wifi.slash" : "wifi",
+          value: peer?.online == false ? "Unknown" : device.wifiSummary,
+          active: peer?.online != false
+            && (device.ssid != nil || device.wifiConnected == true || device.route == "Wi-Fi"))
         if peer != nil, let target = device.target {
           Button("Switch to “\(target)”") { confirm = true }.disabled(device.ssid == target)
             .confirmationDialog(
@@ -76,20 +114,32 @@ struct Detail: View {
             }
         }
       }
-      Section("Connections") {
-        if device.ports.isEmpty {
-          Text(
-            peer?.online == false
-              ? "Disconnected"
-              : peer != nil && !device.portSharing ? "Ports not shared" : "Checking ports…"
-          ).foregroundStyle(.secondary)
-        }
-        ForEach(device.ports.indices, id: \.self) { i in
-          Label(
-            device.ports[i],
-            systemImage: device.ports[i].contains("Thunderbolt") ? "bolt.fill" : "cable.connector")
-        }
-      }
     }.formStyle(.grouped)
+  }
+}
+
+struct ConnectionBox: View {
+  let title: String
+  let symbol: String
+  let value: String
+  var detail: String? = nil
+  let active: Bool
+  var body: some View {
+    HStack(spacing: 12) {
+      Image(systemName: symbol).font(.title3.weight(.medium)).foregroundStyle(
+        active ? Color.accentColor : Color.secondary
+      )
+      .frame(width: 29, height: 29).background(
+        (active ? Color.accentColor : .secondary).opacity(0.1),
+        in: RoundedRectangle(cornerRadius: 8))
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title).font(.caption).foregroundStyle(.secondary)
+        Text(value).font(.body.weight(.medium)).foregroundStyle(active ? .primary : .secondary)
+          .fixedSize(horizontal: false, vertical: true)
+        if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+      }
+      Spacer(minLength: 0)
+      Circle().fill(active ? Color.green : .secondary.opacity(0.3)).frame(width: 7, height: 7)
+    }.padding(.vertical, 5).accessibilityElement(children: .combine)
   }
 }
