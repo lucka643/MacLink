@@ -27,13 +27,17 @@ final class MacLinkTests: XCTestCase {
     XCTAssertEqual(
       Inventory.format(data), ["Thunderbolt 2 · No link", "USB · Hub", "USB · Keyboard", "Adapter"])
   }
-  func testCodes() {
-    let key = Group.create()
-    XCTAssertTrue(Group.valid(key))
-    XCTAssertFalse(Group.valid(key + "+"))
-    XCTAssertFalse(Group.valid(""))
-    XCTAssertNotEqual(Group.tag(key), Group.tag(Group.create()))
-    XCTAssertFalse(key.contains(Group.tag(key)))
+  func testPersistentIdentity() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let first = try MacIdentity.load(in: dir)
+    let next = try MacIdentity.load(in: dir)
+    let other = MacIdentity()
+    XCTAssertEqual(first.publicName, next.publicName)
+    XCTAssertNotNil(first.sharedKey(for: other.publicName))
+    XCTAssertEqual(first.sharedKey(for: other.publicName), other.sharedKey(for: first.publicName))
+    XCTAssertNil(first.sharedKey(for: first.publicName))
+    XCTAssertNil(first.sharedKey(for: ""))
   }
   func testPeers() {
     let me = Device(id: UUID().uuidString)
@@ -67,7 +71,7 @@ final class MacLinkTests: XCTestCase {
   func testLoopback() throws { try loopback(matching: true) }
   func testUnpaired() throws { try loopback(matching: false) }
   private func loopback(matching: Bool) throws {
-    let key = Group.create()
+    let key = UUID().uuidString
     let listener = try NWListener(using: Group.parameters(key))
     let local = Device(id: UUID().uuidString)
     let remote = Device(id: UUID().uuidString)
@@ -85,7 +89,7 @@ final class MacLinkTests: XCTestCase {
     }
     listener.stateUpdateHandler = { state in
       if case .ready = state {
-        let p = Group.parameters(matching ? key : Group.create())
+        let p = Group.parameters(matching ? key : UUID().uuidString)
         let c = Channel(
           NWConnection(host: "127.0.0.1", port: listener.port!, using: p), expected: remote.id)
         left.attach(c)
@@ -126,35 +130,58 @@ final class MacLinkTests: XCTestCase {
 final class DiscoveryTests: XCTestCase {
   func testThreeMacs() throws { try runMesh(count: 3) }
   func testTenMacs() throws { try runMesh(count: 10) }
+  private func spin(_ timeout: TimeInterval = 12, _ done: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    return done()
+  }
   private func runMesh(count: Int) throws {
     guard ProcessInfo.processInfo.environment["MACLINK_BONJOUR_TEST"] == "1" else {
       throw XCTSkip("Opt-in local network test")
     }
-    let key = Group.create()
-    let group = (1...count).map { _ in Mesh(Device(id: UUID().uuidString)) }
-    let ready = expectation(description: "All links connected and idle")
-    let subscriptions = group.map { m in
-      m.$peers.filter {
-        $0.values.filter { $0.online && !$0.live && $0.speed == nil }.count == count - 1
-      }.prefix(1).sink { _ in
-        ready.fulfill()
-      }
+    let keys = (0..<count).map { _ in MacIdentity() }
+    let names = Set(keys.map(\.publicName))
+    let suites = keys.map { _ in "tests.MacLink." + UUID().uuidString }
+    defer { for suite in suites { UserDefaults.standard.removePersistentDomain(forName: suite) } }
+    func create(_ index: Int) -> Mesh {
+      let key = keys[index]
+      let prefs = AccessPreferences(defaults: UserDefaults(suiteName: suites[index])!)
+      return Mesh(Device(id: MacIdentity.peerID(key.publicName)), identity: key, preferences: prefs)
     }
-    ready.expectedFulfillmentCount = count
-    group.forEach { $0.start(key) }
-    let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-      group.forEach { $0.reconnect() }
+    var group = keys.indices.map(create)
+    defer { for m in group { m.stop() } }
+    group.forEach { $0.setAutoConnect(true) }
+    guard spin(8, { group.allSatisfy { $0.nearby.intersection(names).count == count - 1 } }) else {
+      XCTFail(
+        "Discovery counts: " + String(describing: group.map { $0.nearby.intersection(names).count })
+      )
+      return
     }
-    wait(for: [ready], timeout: 14)
-    timer.invalidate()
-    for m in group {
-      print(m.status, m.peers.count)
-      m.stop()
+    XCTAssertTrue(group.allSatisfy { $0.peers.isEmpty })
+    group[0].trust(keys[1].publicName)
+    XCTAssertFalse(spin(0.4) { group.contains { !$0.peers.isEmpty } })
+    for m in group { for name in names where name != m.identity?.publicName { m.trust(name) } }
+    guard spin(18, { group.allSatisfy { $0.online.count == count - 1 } }) else {
+      XCTFail("Pair counts: " + String(describing: group.map { $0.online.count }))
+      return
     }
-    subscriptions.forEach { $0.cancel() }
+    XCTAssertTrue(group.allSatisfy { $0.online.allSatisfy { !$0.live && $0.speed == nil } })
+    if count == 3 {
+      group[0].stop()
+      XCTAssertTrue(spin(4) { group[1].online.count == 1 })
+      group[0] = create(0)
+      XCTAssertTrue(group[0].preferences?.autoConnect == true)
+      group[0].start()
+      XCTAssertTrue(spin { group.allSatisfy { $0.online.count == 2 } })
+      group[0].forget(keys[1].publicName)
+      XCTAssertTrue(spin(4) { group[0].online.count == 1 && group[1].online.count == 1 })
+      XCTAssertFalse(create(0).trusted.contains(keys[1].publicName))
+      XCTAssertFalse(spin(0.5) { group[0].online.count > 1 })
+      group[0].setAutoConnect(false)
+      XCTAssertFalse(create(0).preferences!.autoConnect)
+    }
   }
 }
-
 extension MacLinkTests {
   func testPlugUnplugAndPortIdentity() throws {
     var properties: [String: Any] = [

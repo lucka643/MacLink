@@ -36,8 +36,16 @@ final class Mesh: ObservableObject {
   @Published var peers: [String: Peer] = [:]
   @Published var status = "This Mac only"
   @Published var notice: String?
-  @Published private(set) var code: String?
-  private let service = "_maclink-v1._tcp"
+  @Published private(set) var network: DiscoveryCheck.State = .idle
+  @Published private(set) var nearby = Set<String>()
+  @Published private(set) var trusted: Set<String>
+  let identity: MacIdentity?
+  let preferences: AccessPreferences?
+  private var pairListeners = [String: NWListener]()
+  private var keys = [String: String]()
+  private var nextDiscoveryAttempt: Date?
+  private var results = Set<NWBrowser.Result>()
+  static let service = "_maclink-v2._tcp"
   private var browser: NWBrowser?
   private var listener: NWListener?
   private var sockets: [Channel] = []
@@ -47,92 +55,152 @@ final class Mesh: ObservableObject {
   private var local: Device
   private var changing = false
   private var lastChange = Date.distantPast
-  init(_ local: Device) { self.local = local }
+  init(_ local: Device, identity: MacIdentity? = nil, preferences: AccessPreferences? = nil) {
+    self.local = local
+    self.identity = identity
+    self.preferences = preferences
+    trusted = preferences?.trusted ?? []
+  }
   var online: [Peer] { peers.values.filter(\.online).sorted { $0.id < $1.id } }
   func update(_ device: Device) {
     local = device
     for s in socketsByID.values { s.post(Message(kind: .info, device: device)) }
   }
-  func start(_ key: String) {
-    guard Group.valid(key) else {
-      notice = "Check the 22-character group code."
+  func trust(_ name: String) {
+    guard nearby.contains(name), identity?.sharedKey(for: name) != nil else { return }
+    trusted.insert(name)
+    preferences?.trusted = trusted
+    reconcile()
+  }
+  func forget(_ name: String) {
+    trusted.remove(name)
+    preferences?.trusted = trusted
+    let id = MacIdentity.peerID(name)
+    pairListeners.removeValue(forKey: id)?.cancel()
+    keys[id] = nil
+    endpoints[id] = nil
+    for channel in sockets where channel.expected == id { channel.stop() }
+    peers[id] = nil
+    reconcile()
+  }
+  func setAutoConnect(_ enabled: Bool) {
+    preferences?.autoConnect = enabled
+    if enabled { start() } else { stop() }
+  }
+  func start() {
+    stop()
+    guard let identity, local.id == MacIdentity.peerID(identity.publicName) else {
+      network = .retry
+      status = "Local identity unavailable"
       return
     }
-    stop()
-    let tag = Group.tag(key)
+    network = .checking
+    status = "Starting…"
     do {
-      let l = try NWListener(using: Group.parameters(key))
+      // Publish only a public key. Never exchange data on this listener.
+      let l = try NWListener(using: .tcp)
       listener = l
-      code = key
-      status = "Starting…"
-      l.service = .init(name: tag + "-" + local.id, type: service)
+      l.service = .init(name: "M-" + identity.publicName, type: Self.service)
+      l.newConnectionHandler = { $0.cancel() }
       l.stateUpdateHandler = { [weak self, weak l] state in
         guard let self, let l, self.listener === l else { return }
-        switch state {
-        case .failed:
+        if case .failed(let error) = state {
           self.stop()
-          self.notice = "Couldn’t start sharing. Check Local Network access."
-        case .waiting: self.status = "Waiting for network"
-        default: break
+          self.network = DiscoveryCheck.State.result(.failed(error))
+          self.status = "Check Local Network"
+          if self.network == .retry { self.nextDiscoveryAttempt = Date().addingTimeInterval(12) }
         }
-      }
-      l.newConnectionHandler = { [weak self, weak l] socket in
-        guard let self, let l, self.listener === l else {
-          socket.cancel()
-          return
-        }
-        self.attach(Channel(socket))
       }
       l.start(queue: .main)
-      let b = NWBrowser(for: .bonjour(type: service, domain: "local."), using: .tcp)
+      let b = NWBrowser(for: .bonjour(type: Self.service, domain: "local."), using: .tcp)
       browser = b
       b.stateUpdateHandler = { [weak self, weak b] state in
         guard let self, let b, self.browser === b else { return }
+        self.network = DiscoveryCheck.State.result(state)
         switch state {
-        case .ready: self.status = "Discovering Macs"
-        case .waiting: self.status = "Check Local Network access"
-        case .failed:
-          self.stop()
-          self.notice = "Allow Local Network in System Settings, then try again."
+        case .ready: self.status = "Looking for Macs"
+        case .waiting, .failed:
+          self.status = "Check Local Network"
+          if case .failed = state, self.network == .retry {
+            self.nextDiscoveryAttempt = Date().addingTimeInterval(12)
+          }
         default: break
         }
       }
       b.browseResultsChangedHandler = { [weak self, weak b] results, _ in
         guard let self, let b, self.browser === b else { return }
-        self.endpoints.removeAll()
-        for r in results {
-          guard case .service(let name, let type, let domain, _) = r.endpoint,
-            name.hasPrefix(tag + "-")
-          else { continue }
-          let id = String(name.dropFirst(tag.count + 1))
-          guard UUID(uuidString: id) != nil, id < self.local.id else { continue }
-          // A Bonjour service can be advertised on both Wi-Fi and USB Ethernet.
-          // Keep every usable path, including a fallback if the cable fails.
-          let loop = r.interfaces.first { $0.type == .loopback }
-          let candidates =
-            loop.map { [$0] }
-            ?? r.interfaces.sorted { a, b in
-              Self.rank(a) < Self.rank(b)
-            }
-          for interface in candidates {
-            let ep = NWEndpoint.service(
-              name: name, type: type, domain: domain, interface: interface)
-            if self.endpoints[id]?.contains(ep) != true {
-              self.endpoints[id, default: []].append(ep)
-            }
-          }
-          if candidates.isEmpty { self.endpoints[id, default: []].append(r.endpoint) }
-        }
-        self.retryAfter = self.retryAfter.filter { e in
-          self.endpoints.values.contains { $0.contains(e.key) }
-        }
-        self.reconnect()
+        self.results = results
+        self.reconcile()
       }
       b.start(queue: .main)
     } catch {
       stop()
-      notice = "Couldn’t open the local connection."
+      network = .retry
+      status = "Discovery unavailable"
+      nextDiscoveryAttempt = Date().addingTimeInterval(12)
     }
+  }
+
+  private func reconcile() {
+    guard browser != nil, let identity else { return }
+    var links = [String: [NWBrowser.Result]]()
+    var found = Set<String>()
+    for r in results {
+      guard case .service(let name, _, _, _) = r.endpoint else { continue }
+      if name.hasPrefix("M-") {
+        let other = String(name.dropFirst(2))
+        if other != identity.publicName, MacIdentity.peerKey(other) != nil { found.insert(other) }
+      } else if name.hasPrefix("L-") {
+        links[name, default: []].append(r)
+      }
+    }
+    if nearby != found { nearby = found }
+    endpoints.removeAll()
+    for name in trusted.intersection(found) {
+      let id = MacIdentity.peerID(name)
+      guard let key = keys[id] ?? identity.sharedKey(for: name) else { continue }
+      keys[id] = key
+      let tag = "L-" + Group.tag(key)
+      if local.id < id {
+        if pairListeners[id] == nil { listen(id, key, tag) }
+        continue
+      }
+      for r in links[tag] ?? [] {
+        guard case .service(let name, let type, let domain, _) = r.endpoint else { continue }
+        let loop = r.interfaces.first { $0.type == .loopback }
+        let candidates = loop.map { [$0] } ?? Array(r.interfaces)
+        for interface in candidates {
+          let ep = NWEndpoint.service(name: name, type: type, domain: domain, interface: interface)
+          if endpoints[id]?.contains(ep) != true { endpoints[id, default: []].append(ep) }
+        }
+        if candidates.isEmpty { endpoints[id, default: []].append(r.endpoint) }
+      }
+    }
+    retryAfter = retryAfter.filter { e in endpoints.values.contains { $0.contains(e.key) } }
+    reconnect()
+  }
+
+  private func listen(_ id: String, _ key: String, _ tag: String) {
+    do {
+      let l = try NWListener(using: Group.parameters(key))
+      pairListeners[id] = l
+      l.service = .init(name: tag, type: Self.service)
+      l.newConnectionHandler = { [weak self, weak l] socket in
+        guard let self, let l, self.pairListeners[id] === l else {
+          socket.cancel()
+          return
+        }
+        self.attach(Channel(socket, expected: id))
+      }
+      l.stateUpdateHandler = { [weak self, weak l] state in
+        guard let self, let l, self.pairListeners[id] === l else { return }
+        if case .failed = state {
+          self.pairListeners[id] = nil
+          DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.reconcile() }
+        }
+      }
+      l.start(queue: .main)
+    } catch { status = "Couldn’t connect to a trusted Mac" }
   }
   static func rank(_ interface: NWInterface) -> Int {
     if interface.type == .loopback { return 0 }
@@ -148,8 +216,15 @@ final class Mesh: ObservableObject {
   }
 
   func reconnect() {
-    guard let code else { return }
+    if let nextDiscoveryAttempt, Date() >= nextDiscoveryAttempt, network == .retry,
+      preferences?.autoConnect == true
+    {
+      start()
+      return
+    }
+    guard browser != nil else { return }
     for (id, options) in endpoints {
+      guard let code = keys[id] else { continue }
       let current = socketsByID[id]
       if let current,
         current.connectedByWire || current.pathName == "Local"
@@ -185,7 +260,13 @@ final class Mesh: ObservableObject {
     }
   }
   func stop() {
-    code = nil
+    nextDiscoveryAttempt = nil
+    network = .idle
+    results.removeAll()
+    nearby.removeAll()
+    for l in pairListeners.values { l.cancel() }
+    pairListeners.removeAll()
+    keys.removeAll()
     browser?.cancel()
     browser = nil
     listener?.cancel()
@@ -208,7 +289,7 @@ final class Mesh: ObservableObject {
     s.onClose = { [weak self, weak s] in
       guard let self, let s else { return }
       self.sockets.removeAll { $0 === s }
-      if s.expected != nil, self.code != nil {
+      if let id = s.expected, self.endpoints[id] != nil {
         if s.peer == nil || s.connectedByWire {
           self.retryAfter[s.socket.endpoint] = Date().addingTimeInterval(8)
         }
@@ -242,7 +323,7 @@ final class Mesh: ObservableObject {
       return
     }
     if m.kind == .info {
-      guard let d = m.device, UUID(uuidString: d.id) != nil, d.id != local.id,
+      guard let d = m.device, d.id != local.id, d.id.utf8.count <= 36,
         d.id == (s.expected ?? d.id), d.id == (s.peer ?? d.id),
         d.ports.count <= 64, d.name.count <= 80, (d.target?.utf8.count ?? 0) <= 32,
         (d.cables?.count ?? 0) <= 32

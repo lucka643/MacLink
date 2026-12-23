@@ -4,19 +4,6 @@ import Network
 import Security
 
 enum Group {
-  static func create() -> String {
-    SymmetricKey(size: .bits128).withUnsafeBytes {
-      Data($0).base64EncodedString().dropLast(2).replacingOccurrences(of: "/", with: "_")
-        .replacingOccurrences(of: "+", with: "-")
-    }
-  }
-  static func valid(_ code: String) -> Bool {
-    code.utf8.count == 22
-      && code.utf8.allSatisfy {
-        (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45
-          || $0 == 95
-      }
-  }
   static func tag(_ code: String) -> String {
     SHA256.hash(data: Data(code.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
   }

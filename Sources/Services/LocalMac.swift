@@ -4,9 +4,16 @@ import SwiftUI
 
 final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
   @Published var me: Device
-  @Published var sharePorts = false { didSet { publish() } }
-  @Published var shareWiFi = false {
+  private let preferences = AccessPreferences()
+  @Published var sharePorts: Bool {
     didSet {
+      preferences.ports = sharePorts
+      publish()
+    }
+  }
+  @Published var shareWiFi: Bool {
+    didSet {
+      preferences.wifi = shareWiFi
       if !shareWiFi { me.target = nil }
       refreshNetwork()
     }
@@ -21,9 +28,12 @@ final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
   private var cables: CableMonitor?
   private var rescan = false
   override init() {
-    let local = Device.read(UUID().uuidString)
+    let identity = try? MacIdentity.load()
+    let local = Device.read(identity.map { MacIdentity.peerID($0.publicName) } ?? UUID().uuidString)
+    sharePorts = preferences.ports
+    shareWiFi = preferences.wifi
     me = local
-    mesh = Mesh(local)
+    mesh = Mesh(local, identity: identity, preferences: preferences)
     super.init()
     location.delegate = self
     access = location.authorizationStatus
@@ -37,6 +47,7 @@ final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
       self?.mesh.reconnect()
     }
     refresh()
+    if preferences.autoConnect { mesh.start() }
     timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
       guard let self else { return }
       self.ticks += 1
@@ -45,7 +56,10 @@ final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
   }
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-    access = manager.authorizationStatus
+    refreshAccess()
+  }
+  func refreshAccess() {
+    access = location.authorizationStatus
     refreshNetwork()
   }
   var permitted: Bool { access == .authorizedAlways }

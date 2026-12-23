@@ -1,16 +1,17 @@
 import SwiftUI
 
 struct ContentView: View {
+  @Binding var accessPresented: Bool
   @StateObject private var mac = LocalMac()
-  var body: some View { WorkspaceView(mac: mac, mesh: mac.mesh) }
+  var body: some View { WorkspaceView(mac: mac, mesh: mac.mesh, accessPresented: $accessPresented) }
 }
 struct WorkspaceView: View {
   @ObservedObject var mac: LocalMac
   @ObservedObject var mesh: Mesh
+  @Binding var accessPresented: Bool
+  @State private var firstLaunch = false
   @State private var info = true
   @State private var selected: String?
-  @State private var setup = false
-  @AppStorage("setupSeen") private var seen = false
   var current: Peer? { selected.flatMap { mesh.peers[$0] } }
   var sorted: [Peer] { mesh.peers.values.sorted { $0.id < $1.id } }
   func tint(_ id: String) -> Color {
@@ -53,17 +54,16 @@ struct WorkspaceView: View {
         .safeAreaInset(edge: .bottom) {
           VStack(alignment: .leading, spacing: 14) {
             Button {
-              setup = true
+              accessPresented = true
             } label: {
               Label(
-                mesh.code == nil ? "Connect Macs…" : "Manage Group…",
-                systemImage: mac.me.name.contains("MacBook")
-                  ? CablePort.macPairSymbol : "plus.circle"
+                mesh.nearby.subtracting(mesh.trusted).isEmpty ? "Access…" : "New Macs nearby…",
+                systemImage: "macbook"
               ).frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain)
             Label(
               mesh.online.isEmpty ? mesh.status : "\(mesh.online.count + 1) Macs connected",
-              systemImage: mesh.code == nil ? "lock" : "network"
+              systemImage: mesh.network == .idle ? "lock" : "network"
             )
             .font(.callout).foregroundStyle(.secondary)
           }.padding(18)
@@ -113,10 +113,10 @@ struct WorkspaceView: View {
         }
         .disabled(mac.scanning).help("Refresh connections").keyboardShortcut("r")
         Button {
-          setup = true
+          accessPresented = true
         } label: {
-          Label("Connect Macs", systemImage: "plus")
-        }.help("Connect Macs and manage access")
+          Label("Access", systemImage: "slider.horizontal.3")
+        }.help("MacLink access")
         Button {
           withAnimation { info.toggle() }
         } label: {
@@ -124,15 +124,24 @@ struct WorkspaceView: View {
         }.help("Device Info")
       }
     }
-    .sheet(isPresented: $setup, onDismiss: { seen = true }) { Setup(mac: mac, mesh: mesh) }
+    .sheet(isPresented: $accessPresented, onDismiss: { firstLaunch = false }) {
+      AccessSetup(mac: mac, mesh: mesh, firstLaunch: firstLaunch) {
+        accessPresented = false
+      }.onAppear { AccessPreferences().reviewed = true }
+    }
     .onAppear {
       selected = mac.me.id
-      setup = !seen && !CommandLine.arguments.contains("--map")
+      if !AccessPreferences().reviewed && !CommandLine.arguments.contains("--map") {
+        firstLaunch = true
+        accessPresented = true
+      }
     }
     .onChange(of: selected) { _, _ in info = true }
-    .onChange(of: mesh.code) { _, code in
-      selected = mac.me.id
-      if code == nil { mac.approve(nil) }
+    .onChange(of: mesh.network) { _, state in
+      if state == .idle {
+        mac.approve(nil)
+        selected = mac.me.id
+      }
     }
     .alert(
       "MacLink",
@@ -179,7 +188,7 @@ struct WorkspaceView: View {
       } label: {
         MacNode(
           device: mac.me, tint: .green,
-          detail: mesh.code == nil ? "This Mac" : "This Mac · " + String(mac.me.id.prefix(4)),
+          detail: mesh.network == .idle ? "This Mac" : "This Mac · " + String(mac.me.id.prefix(4)),
           large: sorted.isEmpty
         )
         .padding(6).background(.background, in: RoundedRectangle(cornerRadius: 18))
