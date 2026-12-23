@@ -12,7 +12,9 @@ struct MacLink: App {
       .commands {
         CommandGroup(after: .appInfo) {
           Button("Access…") { accessPresented = true }.disabled(accessPresented)
-          Button("Check for Updates…") { updates.check() }
+          Button("Check for Updates…") {
+            if NearbyUpdates.current?.check() != true { updates.check() }
+          }
         }
       }
   }

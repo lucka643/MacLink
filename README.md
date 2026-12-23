@@ -2,7 +2,7 @@
 
 A native SwiftUI connection map for Macs on the same local network.
 
-[Download MacLink 0.7.0 for Apple silicon](https://github.com/lucka643/MacLink/releases/download/v0.7.0/MacLink-0.7.0.dmg) · macOS 14 or later
+[Download MacLink 0.7.2 for Apple silicon](https://github.com/lucka643/MacLink/releases/download/v0.7.2/MacLink-0.7.2.dmg) · macOS 14 or later
 
 ## Connect
 
@@ -18,7 +18,7 @@ Reopen **MacLink → Access…** any time. Click an **On** button to switch that
 
 ## Reading the map
 
-- Two online Macs sit side by side. Three form a triangle. The third side requires both neighbours to report their direct connection. Update all three to 0.7.0 and trust each pair. Dotted means unconfirmed, dashed means Wi-Fi or another network, and solid means wired. A Wi-Fi route can coexist with a physical cable.
+- Two online Macs sit side by side. Three form a triangle. The third side requires both neighbours to report their direct connection. Update all three to 0.7.2 and trust each pair. Dotted means unconfirmed, dashed means Wi-Fi or another network, and solid means wired. A Wi-Fi route can coexist with a physical cable.
 - P1 and P2 identify the cable endpoints using the macOS USB controller mapping where available. A question mark means the port is ambiguous or unavailable. Turn on Ports & Accessories to share the port number. When connected, Macs share temporary link references and route types to reconstruct the triangle. Starting the same test from both ends still uses just one sender. Each pair sends its speed measurement to the other trusted Macs on the map.
 - Live Speed starts off. Readings average the last three seconds of acknowledged data and refresh about twice per second on fast connections. Each new stream starts with a fresh average. While on, an acknowledged stream measures local transfer throughput in one direction per pair. Any mutually trusted Mac in the triangle can control those tests. Closing the initiating Mac’s connection stops its tests. It can saturate the link. Switch it off to stop sending. Up to two 1 MiB blocks already in flight may finish. This is neither an ISP speed test nor a measure of unrelated apps’ traffic. Green is at least 500 Mbps, yellow is 80–499 Mbps, red is below 80 Mbps. These are app measurements, not the rated cable speed.
 - Connections shows a card for each USB-C port reported by macOS, followed by Wi-Fi. A port can show Empty, a cable, or the detected device and negotiated link rate. macOS may withhold a device name or a physical port number. On older systems MacLink falls back to available Thunderbolt information. To see another Mac’s ports, enable **Ports & Accessories** on that Mac. Wi-Fi shows Connected when the network name is private.
@@ -42,7 +42,9 @@ Trusted wired Macs can initiate this fixed GPU test while the app is open. Turn 
 
 ## Updates
 
-From 0.2 onward, use **MacLink → Check for Updates…**. A newer compatible release downloads, verifies, installs and relaunches the app. Trusted Macs reconnect after relaunch if automatic connection is on. The first upgrade from 0.1 requires the disk image. Checks are manual and contact GitHub. The feed and disk image are signed with the publisher’s Sparkle key.
+From 0.2 onward, use **MacLink → Check for Updates…**. A newer compatible release downloads, verifies, installs and relaunches the app. Trusted Macs reconnect after relaunch if automatic connection is on. The first upgrade from 0.1 requires the disk image. Public checks are manual and contact GitHub. The feed and disk image are signed with the publisher’s Sparkle key.
+
+Starting with 0.7.2, a trusted Mac can also offer a newer publisher-signed build over an existing encrypted connection. Choose **Install and Relaunch** to accept, or **Later** to defer. Use **Check for Updates…** again while connected to see a deferred offer. Local updates require a writable copy of MacLink in Applications. The app checks the signed manifest, archive digest, bundle identity, version and code signature before replacing itself. A paired Mac cannot issue its own unsigned update.
 
 ## Sharing
 
@@ -64,6 +66,6 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 
 For the opt-in Metal test, set `MACLINK_BENCH_TEST="$PWD/dist/MacLink.app/Contents/Helpers/LinkBench"` when running the tests. This uses real MLX workers over simulated USB routes on one Mac. For Bonjour integration tests, add `MACLINK_BONJOUR_TEST=1` before the test command. The 3- and 10-node tests use separate local peers with synthetic metadata. Physical multi-Mac links and live Wi-Fi switching require separate hardware tests.
 
-For a local disk image, run `./script/build_and_run.sh --package`, install dmgbuild 2.0.0 in a virtual environment and run `dmgbuild -s script/dmg.py MacLink dist/MacLink-0.7.0.dmg`.
+For a local disk image, run `./script/build_and_run.sh --package`, install dmgbuild 2.0.0 in a virtual environment and run `dmgbuild -s script/dmg.py MacLink dist/MacLink-0.7.2.dmg`.
 
 For a release, increment the bundle build and marketing version in Info.plist, then run `script/release.sh` with dmgbuild on PATH and the original signing key in Keychain. Publish the generated disk image and signed appcast.xml together on the corresponding GitHub release.

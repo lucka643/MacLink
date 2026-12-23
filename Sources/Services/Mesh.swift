@@ -3,7 +3,9 @@ import Network
 import SwiftUI
 
 struct Message: Codable {
-  enum Kind: String, Codable { case info, received, change, status, select, second, benchmark }
+  enum Kind: String, Codable {
+    case info, received, change, status, select, second, benchmark, localUpdate
+  }
   var kind: Kind
   var device: Device?
   var value: String?
@@ -11,6 +13,7 @@ struct Message: Codable {
   var destination: UUID?
   var dual: Bool?
   var benchmark: BenchSignal?
+  var updateNote: UpdateNote?
 }
 extension Channel {
   func post(_ m: Message) {
@@ -83,6 +86,17 @@ final class Mesh: ObservableObject {
   private var portMap = PortMapping.interfaces()
   private var scopes = [String: Set<String>]()
   @Published private(set) var portByPeer = [String: Int]()
+  lazy var nearbyUpdates = NearbyUpdates(self)
+  func postUpdate(_ note: UpdateNote, to id: String) {
+    guard let s = socketsByID[id], s.peer == id, s.expected == id,
+      peers[id]?.device.localUpdateBuild != nil
+    else { return }
+    s.post(Message(kind: .localUpdate, updateNote: note))
+  }
+  func postUpdateBlock(_ data: Data, to id: String) {
+    guard let s = socketsByID[id], s.peer == id, s.expected == id else { return }
+    s.send(data)
+  }
   lazy var training = Training(self)
   private var probesPaused = false
   func signal(_ m: BenchSignal, _ id: String) {
@@ -136,6 +150,7 @@ final class Mesh: ObservableObject {
     self.local.supportsModes = true
     self.local.supportsDual = true
     self.local.benchmark = LocalWorker.supported ? 1 : nil
+    self.local.localUpdateBuild = NearbyUpdates.build
     self.identity = identity
     self.preferences = preferences
     trusted = preferences?.trusted ?? []
@@ -147,6 +162,7 @@ final class Mesh: ObservableObject {
     self.local.supportsModes = true
     self.local.supportsDual = true
     self.local.benchmark = LocalWorker.supported ? 1 : nil
+    self.local.localUpdateBuild = NearbyUpdates.build
     broadcast()
   }
   func refreshPorts() {
@@ -641,6 +657,7 @@ final class Mesh: ObservableObject {
         self.secondary[id]?.stop()
         self.peers[id]?.dual = false
         self.socketsByID[id] = nil
+        self.nearbyUpdates.closed(id)
         self.peers[id]?.online = false
         self.peers[id]?.mode = .off
         self.owners[id] = nil
@@ -665,6 +682,11 @@ final class Mesh: ObservableObject {
     s.start()
   }
   private func handle(_ data: Data, from s: Channel) {
+    if data.first == UpdateWire.marker, data.count <= 65536 {
+      guard let id = s.peer, s.expected == id, socketsByID[id] === s else { return }
+      nearbyUpdates.receive(Data(data), from: id)
+      return
+    }
     if data.count == TensorInbox.size {
       guard let id = s.peer, Channel.wired(s.pathName), socketsByID[id] === s || secondary[id] === s
       else { return }
@@ -733,6 +755,9 @@ final class Mesh: ObservableObject {
         let saved = peers[d.id]?.mode ?? .off
         let dual = peers[d.id]?.dual == true
         peers[d.id] = Peer(device: d, route: s.pathName)
+        if let build = d.localUpdateBuild, s.expected == d.id {
+          nearbyUpdates.connected(d.id, build: build)
+        }
         if local.id > d.id {
           peers[d.id]?.mode = saved
           peers[d.id]?.dual = dual
@@ -758,6 +783,8 @@ final class Mesh: ObservableObject {
       return
     }
     switch m.kind {
+    case .localUpdate:
+      if let note = m.updateNote, s.expected == id { nearbyUpdates.note(note, from: id) }
     case .benchmark:
       if let cmd = m.benchmark, peers[id]?.device.benchmark == 1, Channel.wired(s.pathName) {
         training.receive(cmd, from: id)

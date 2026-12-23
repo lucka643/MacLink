@@ -141,6 +141,7 @@ struct WorkspaceView: View {
     }
     .onAppear {
       selected = mac.me.id
+      NearbyUpdates.current = mesh.nearbyUpdates
       if !AccessPreferences().reviewed && !CommandLine.arguments.contains("--map") {
         firstLaunch = true
         accessPresented = true
