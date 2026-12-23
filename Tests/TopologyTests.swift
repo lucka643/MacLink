@@ -3,6 +3,24 @@ import XCTest
 @testable import MacLink
 
 final class TopologyTests: XCTestCase {
+  func testTwoCablesRequireDistinctControllers() {
+    let ports = ["en3": 1, "en4": 2, "en5": 1, "anpi0": 1]
+    XCTAssertTrue(PortMapping.separate("en3", "en4", mapping: ports))
+    for name in ["en3", "en5", "anpi0", "en0"] {
+      XCTAssertFalse(PortMapping.separate("en3", name, mapping: ports))
+    }
+    var peer = Peer(device: Device(id: "A"), route: "Wired")
+    var report = LinkReport(destination: UUID(), route: "Wired", port: 2, mode: .wired, speed: 316)
+    report.dual = true
+    peer.reflect(report)
+    XCTAssertEqual(peer.displaySpeed, "316 Mbps")
+    report.secondSpeed = 288
+    peer.reflect(report)
+    XCTAssertEqual(peer.displaySpeed, "604 Mbps")
+    report.mode = .off
+    peer.reflect(report)
+    XCTAssertNil(peer.combined)
+  }
   func testTriangleAndPair() {
     let pair = MapLayout(count: 2, w: 580, h: 500)
     XCTAssertEqual(pair.point(0).y, pair.point(1).y)

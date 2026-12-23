@@ -3,12 +3,13 @@ import Network
 import SwiftUI
 
 struct Message: Codable {
-  enum Kind: String, Codable { case info, received, change, status, select }
+  enum Kind: String, Codable { case info, received, change, status, select, second }
   var kind: Kind
   var device: Device?
   var value: String?
   var mode: LinkMode?
   var destination: UUID?
+  var dual: Bool?
 }
 extension Channel {
   func post(_ m: Message) {
@@ -20,6 +21,9 @@ struct Peer: Identifiable {
   var id: String { device.id }
   var route: String
   var speed: Double?
+  var dual = false
+  var secondSpeed: Double?
+  var combined: Double? { speed.map { $0 + (secondSpeed ?? 0) } }
   var live = false
   var online = true
   var mode: LinkMode = .off
@@ -27,6 +31,8 @@ struct Peer: Identifiable {
     mode = report?.mode ?? .off
     live = mode.matches(route)
     speed = live ? report?.speed : nil
+    dual = report?.dual == true
+    secondSpeed = live && dual ? report?.secondSpeed : nil
   }
   var reading: String? {
     if live { return displaySpeed }
@@ -37,13 +43,16 @@ struct Peer: Identifiable {
   var displaySpeed: String {
     if !online { return "Disconnected" }
     guard live else { return "Off" }
+    return Self.rate(combined)
+  }
+  static func rate(_ speed: Double?) -> String {
     guard let speed else { return "Measuring…" }
     return speed >= 1000
       ? String(format: "%.2f Gbps", speed / 1000)
       : String(format: speed >= 10 ? "%.0f Mbps" : "%.1f Mbps", speed)
   }
   var tint: Color {
-    guard online, let speed else { return .secondary }
+    guard online, let speed = combined else { return .secondary }
     return speed >= 500 ? .green : speed >= 80 ? .yellow : .red
   }
 }
@@ -79,6 +88,7 @@ final class Mesh: ObservableObject {
     self.local = local
     self.local.mapToken = sessionToken
     self.local.supportsModes = true
+    self.local.supportsDual = true
     self.identity = identity
     self.preferences = preferences
     trusted = preferences?.trusted ?? []
@@ -88,6 +98,7 @@ final class Mesh: ObservableObject {
     local = device
     local.mapToken = sessionToken
     self.local.supportsModes = true
+    self.local.supportsDual = true
     broadcast()
   }
   func refreshPorts() {
@@ -98,7 +109,7 @@ final class Mesh: ObservableObject {
     var resolved = [String: Int]()
     for (id, s) in socketsByID where s.connectedByWire {
       let interfaces: Set<String>
-      if let name = s.scope?.name {
+      if let name = wiredInterface(s) {
         interfaces = [name]
       } else if let path = s.socket.currentPath, path.availableInterfaces.count == 1,
         let name = path.availableInterfaces.first?.name
@@ -118,9 +129,15 @@ final class Mesh: ObservableObject {
     updatePorts()
     let reports = online.compactMap { peer -> LinkReport? in
       guard let token = peer.device.mapToken else { return nil }
-      return LinkReport(
+      var report = LinkReport(
         destination: token, route: peer.route, port: local.portSharing ? portByPeer[peer.id] : nil,
         mode: local.id > peer.id ? peer.mode : nil, speed: local.id > peer.id ? peer.speed : nil)
+      report.secondPort = local.portSharing ? secondPort(peer.id) : nil
+      if local.id > peer.id {
+        report.dual = peer.dual
+        report.secondSpeed = peer.secondSpeed
+      }
+      return report
     }
     for (id, s) in socketsByID {
       var snapshot = local
@@ -281,7 +298,110 @@ final class Mesh: ObservableObject {
     return interface.type == .wifi ? 4 : 5
   }
 
+  private var secondary = [String: Channel]()
+  #if DEBUG
+    func attachSimulatedUSB(_ s: Channel, port: Int, extra: Bool = false) {
+      let name = "enTest" + String(port)
+      portMap[name] = port
+      s.simulatedUSB = name
+      if extra, let id = s.expected { secondary[id] = s }
+      attach(s)
+    }
+  #endif
+  private func wiredInterface(_ s: Channel?) -> String? {
+    #if DEBUG
+      if let name = s?.simulatedUSB { return name }
+    #endif
+    guard let s, Channel.wired(s.pathName) else { return nil }
+    if let scope = s.scope { return scope.name }
+    if case .hostPort(.ipv6(let address), _) = s.socket.currentPath?.localEndpoint,
+      let name = address.interface?.name
+    {
+      return name
+    }
+    let wired = s.socket.currentPath?.availableInterfaces.filter { portMap[$0.name] != nil } ?? []
+    return wired.count == 1 ? wired.first?.name : nil
+  }
+  func secondPort(_ id: String) -> Int? {
+    guard let s = secondary[id], s.peer != nil, let name = wiredInterface(s) else { return nil }
+    return portMap[name]
+  }
+  func portNames(for device: Device) -> [Int: String] {
+    var names = [Int: String]()
+    if device.id == local.id {
+      for p in online {
+        for n in [portByPeer[p.id], secondPort(p.id)].compactMap({ $0 }) {
+          names[n] = p.device.displayName
+        }
+      }
+    } else {
+      for d in [local] + online.map(\.device) where d.id != device.id {
+        guard let report = Topology.report(device, to: d), Channel.wired(report.route) else {
+          continue
+        }
+        for n in [report.port, report.secondPort].compactMap({ $0 }) { names[n] = d.displayName }
+      }
+    }
+    return names
+  }
+  func useBoth(_ id: String, enabled: Bool) {
+    guard let peer = peers[id], peer.online, peer.device.supportsDual == true,
+      peer.device.mapToken != nil
+    else {
+      notice = "Update both Macs to 0.6 or later for two cables."
+      return
+    }
+    if local.id > id {
+      apply(.wired, to: id, by: local.id, dual: enabled)
+    } else {
+      socketsByID[id]?.post(
+        Message(kind: .select, mode: .wired, destination: sessionToken, dual: enabled))
+    }
+  }
+  private func trySecond(_ id: String, options: [NWEndpoint], key: String) {
+    guard let p = peers[id], p.dual, p.live, p.device.supportsDual == true, secondary[id] == nil,
+      let first = wiredInterface(socketsByID[id])
+    else { return }
+    for ep in options {
+      guard case .service(_, _, _, let interface) = ep, let interface,
+        PortMapping.separate(first, interface.name, mapping: portMap),
+        (retryAfter[ep] ?? .distantPast) < Date()
+      else { continue }
+      let params = Group.parameters(key)
+      params.requiredInterface = interface
+      let channel = Channel(NWConnection(to: ep, using: params), expected: id, scope: interface)
+      secondary[id] = channel
+      attach(channel)
+      return
+    }
+  }
+  private func acceptSecond(_ s: Channel, id: String, remote: Device) {
+    let sender = local.id > id
+    guard s.peer == nil, remote.id == id, remote.mapToken == peers[id]?.device.mapToken,
+      remote.supportsDual == true,
+      PortMapping.separate(wiredInterface(socketsByID[id]), wiredInterface(s), mapping: portMap),
+      sender
+        ? (secondary[id] === s && peers[id]?.dual == true && peers[id]?.live == true)
+        : secondary[id] == nil
+    else {
+      s.stop()
+      return
+    }
+    secondary[id] = s
+    s.peer = id
+    s.stream.onStall = { [weak s] in s?.stop() }
+    if sender {
+      s.stream.begin(send: s.sendBlock)
+    } else {
+      s.post(Message(kind: .second, device: local))
+    }
+    linksChanged()
+  }
   private func routeChanged(_ s: Channel) {
+    if let id = s.peer, secondary[id] === s {
+      if !Channel.wired(s.pathName) { s.stop() }
+      return
+    }
     guard let id = s.peer, socketsByID[id] === s, peers[id]?.route != s.pathName else { return }
     setLive(id, false)
     peers[id]?.route = s.pathName
@@ -300,6 +420,7 @@ final class Mesh: ObservableObject {
     for (id, options) in endpoints {
       guard let code = keys[id] else { continue }
       let current = socketsByID[id]
+      if current != nil { trySecond(id, options: options, key: code) }
       let wifi = peers[id]?.mode == .wifi
       if let current,
         (wifi ? current.pathName == "Wi-Fi" : current.connectedByWire)
@@ -352,11 +473,14 @@ final class Mesh: ObservableObject {
     guard let peer = peers[id], peer.online else { return }
     setLive(id, peer.mode.matches(peer.route))
   }
-  private func apply(_ mode: LinkMode, to id: String, by source: String) {
+  private func apply(_ mode: LinkMode, to id: String, by source: String, dual: Bool = false) {
     guard local.id > id, peers[id]?.online == true, peers[id]?.device.supportsModes == true else {
       return
     }
     owners[id] = mode == .off ? nil : source
+    let capable = peers[id]?.device.supportsDual == true
+    peers[id]?.dual = dual && mode == .wired && capable
+    if peers[id]?.dual != true { secondary[id]?.stop() }
     peers[id]?.mode = mode
     resume(id)
     linksChanged()
@@ -435,12 +559,23 @@ final class Mesh: ObservableObject {
     }
     s.onReady = { [weak self, weak s] in
       guard let self, let s else { return }
+      if let id = s.expected, self.secondary[id] === s {
+        s.post(Message(kind: .second, device: self.local))
+        return
+      }
       s.post(
         Message(kind: .info, device: self.local, mode: s.expected.flatMap { self.peers[$0]?.mode }))
     }
     s.onClose = { [weak self, weak s] in
       guard let self, let s else { return }
       self.sockets.removeAll { $0 === s }
+      if let id = s.expected, self.secondary[id] === s {
+        self.secondary[id] = nil
+        self.peers[id]?.secondSpeed = nil
+        if s.peer == nil { self.retryAfter[s.socket.endpoint] = Date().addingTimeInterval(8) }
+        self.linksChanged()
+        return
+      }
       if let id = s.expected, self.endpoints[id] != nil {
         if s.peer == nil || (self.socketsByID[id] === s && s.connectedByWire) {
           self.retryAfter[s.socket.endpoint] = Date().addingTimeInterval(8)
@@ -448,6 +583,8 @@ final class Mesh: ObservableObject {
         DispatchQueue.main.async { [weak self] in self?.reconnect() }
       }
       if let id = s.peer, self.socketsByID[id] === s {
+        self.secondary[id]?.stop()
+        self.peers[id]?.dual = false
         self.socketsByID[id] = nil
         self.peers[id]?.online = false
         self.peers[id]?.mode = .off
@@ -479,6 +616,23 @@ final class Mesh: ObservableObject {
     }
     guard let m = try? JSONDecoder().decode(Message.self, from: data) else {
       s.stop()
+      return
+    }
+    if m.kind == .second, let id = s.expected, let d = m.device {
+      acceptSecond(s, id: id, remote: d)
+      return
+    }
+    if let id = s.expected, secondary[id] === s {
+      // The listener always sends its normal greeting before learning the lane type.
+      if m.kind == .info && s.peer == nil && m.device?.id == id { return }
+      guard m.kind == .received, s.peer == id else {
+        s.stop()
+        return
+      }
+      if let rate = s.stream.acknowledge(send: s.sendBlock) {
+        peers[id]?.secondSpeed = rate
+        shareSample()
+      }
       return
     }
     if m.kind == .info {
@@ -516,9 +670,11 @@ final class Mesh: ObservableObject {
         retryAfter[s.socket.endpoint] = nil
         socketsByID[d.id] = s
         let saved = peers[d.id]?.mode ?? .off
+        let dual = peers[d.id]?.dual == true
         peers[d.id] = Peer(device: d, route: s.pathName)
         if local.id > d.id {
           peers[d.id]?.mode = saved
+          peers[d.id]?.dual = dual
           resume(d.id)
         }
         linksChanged()
@@ -554,7 +710,7 @@ final class Mesh: ObservableObject {
           || (Topology.report(source.device, to: target.device) != nil
             && Topology.report(target.device, to: source.device) != nil)
       else { return }
-      apply(mode, to: target.id, by: id)
+      apply(mode, to: target.id, by: id, dual: m.dual == true && target.id == id)
     case .change:
       guard let requested = m.value, requested == local.target, !changing,
         Date().timeIntervalSince(lastChange) > 30
@@ -580,7 +736,7 @@ final class Mesh: ObservableObject {
       case "joined": notice = "The other Mac joined the network."
       default: notice = "Couldn’t switch Wi-Fi. Check the saved network and sharing permissions."
       }
-    case .info: break
+    case .info, .second: break
     }
   }
   func request(_ id: String) {
@@ -592,6 +748,7 @@ final class Mesh: ObservableObject {
     guard let s = socketsByID[id], peers[id]?.live != enabled else { return }
     peers[id]?.speed = nil
     peers[id]?.live = enabled
+    if !enabled { secondary[id]?.stop() }
     if enabled { s.stream.begin(send: s.sendBlock) } else { s.stream.end() }
   }
 }

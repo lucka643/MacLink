@@ -7,6 +7,7 @@ struct Device: Codable, Identifiable {
   var id: String
   var computerName: String?
   var supportsModes: Bool?
+  var supportsDual: Bool?
   static var systemName: String? { SCDynamicStoreCopyComputerName(nil, nil) as String? }
   var displayName: String {
     let label = (computerName ?? "").components(separatedBy: .controlCharacters).joined()

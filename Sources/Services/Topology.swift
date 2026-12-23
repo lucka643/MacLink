@@ -9,6 +9,9 @@ struct LinkReport: Codable, Equatable {
   let port: Int?
   var mode: LinkMode?
   var speed: Double?
+  var secondPort: Int?
+  var secondSpeed: Double?
+  var dual: Bool?
   init(destination: UUID, route: String, port: Int?, mode: LinkMode? = nil, speed: Double? = nil) {
     self.mode = mode
     self.speed = speed
@@ -60,6 +63,12 @@ enum Topology {
 }
 
 enum PortMapping {
+  static func separate(_ a: String?, _ b: String?, mapping: [String: Int]) -> Bool {
+    guard let a, let b, a.hasPrefix("en"), b.hasPrefix("en"),
+      let first = mapping[a], let second = mapping[b]
+    else { return false }
+    return first != second
+  }
   // Match the network interface to its actual USB controller. Never use
   // the order of en numbers, the order of peers, or the product name.
   static func controllerNumber(_ name: String) -> Int? {

@@ -103,6 +103,8 @@ struct WorkspaceView: View {
       .inspector(isPresented: $info) {
         Detail(
           device: current?.device ?? mac.me, tint: tint(current?.id ?? mac.me.id), peer: current,
+          portNames: mesh.portNames(for: current?.device ?? mac.me),
+          useBoth: { enabled in if let current { mesh.useBoth(current.id, enabled: enabled) } },
           change: { if let current { mesh.request(current.id) } }
         )
         .inspectorColumnWidth(min: 254, ideal: 290, max: 375)
@@ -167,10 +169,25 @@ struct WorkspaceView: View {
       ForEach(Array(active.enumerated()), id: \.element.id) { i, peer in
         let localPort = mesh.portByPeer[peer.id]
         let remote = Topology.port(peer.device, Topology.report(peer.device, to: mesh.mapDevice))
+        let parallel = peer.secondSpeed != nil && active.count == 1
+        let extraLocal = mesh.secondPort(peer.id)
+        let extraRemote = Topology.report(peer.device, to: mesh.mapDevice)?.secondPort
+        if parallel {
+          LinkLine(
+            route: "Wired", origin: layout.parallel(0, second: true),
+            end: layout.parallel(1, second: true), left: extraLocal, right: extraRemote,
+            speed: Peer.rate(peer.secondSpeed), tint: peer.tint)
+          Text(peer.displaySpeed + " combined").font(.callout.weight(.semibold)).monospacedDigit()
+            .position(x: w / 2, y: h / 2)
+        }
         LinkLine(
-          route: peer.route, origin: layout.anchor(0, to: i + 1, port: localPort),
-          end: layout.anchor(i + 1, to: 0, port: remote), left: localPort, right: remote,
-          speed: peer.reading, tint: peer.tint,
+          route: peer.route,
+          origin: parallel
+            ? layout.parallel(0, second: false) : layout.anchor(0, to: i + 1, port: localPort),
+          end: parallel
+            ? layout.parallel(1, second: false) : layout.anchor(i + 1, to: 0, port: remote),
+          left: localPort, right: remote,
+          speed: parallel ? Peer.rate(peer.speed) : peer.reading, tint: peer.tint,
           different: peer.route == "Wi-Fi" && peer.device.ssid != nil && mac.me.ssid != nil
             && peer.device.ssid != mac.me.ssid)
       }
@@ -239,6 +256,10 @@ struct MapLayout {
     if index == 0 { return CGPoint(x: x, y: y) }
     let a = Double(index - 1) * 2 * .pi / Double(count - 1) - .pi / 2
     return CGPoint(x: x + cos(a) * (x - 96), y: y + sin(a) * (y - 84))
+  }
+  func parallel(_ index: Int, second: Bool) -> CGPoint {
+    let p = point(index)
+    return CGPoint(x: p.x + (index == 0 ? 83 : -83), y: p.y + (second ? 40 : -40))
   }
   func anchor(_ index: Int, to other: Int, port: Int?) -> CGPoint {
     let p = point(index)

@@ -140,6 +140,54 @@ final class MacLinkTests: XCTestCase {
 }
 
 final class DiscoveryTests: XCTestCase {
+  #if DEBUG
+    func testTwoIndependentStreams() throws {
+      let key = UUID().uuidString
+      let l = try NWListener(using: Group.parameters(key))
+      let a = Mesh(Device(id: "A"))
+      let b = Mesh(Device(id: "B"))
+      defer {
+        l.cancel()
+        a.stop()
+        b.stop()
+      }
+      var n = 0
+      l.newConnectionHandler = { socket in
+        n += 1
+        a.attachSimulatedUSB(Channel(socket, expected: "B"), port: n)
+      }
+      var listening = false
+      l.stateUpdateHandler = { if case .ready = $0 { listening = true } }
+      l.start(queue: .main)
+      guard spin(3, { listening && l.port != nil }) else { return XCTFail("No listener") }
+      func connect(_ port: Int) -> Channel {
+        let s = Channel(
+          NWConnection(host: "127.0.0.1", port: l.port!, using: Group.parameters(key)),
+          expected: "A")
+        b.attachSimulatedUSB(s, port: port, extra: port == 2)
+        return s
+      }
+      let main = connect(1)
+      guard spin(3, { a.online.count == 1 && b.online.count == 1 }) else {
+        return XCTFail("Missing primary \(n) \(main.closed) \(a.peers.count) \(b.peers.count)")
+      }
+      a.useBoth("B", enabled: true)
+      guard spin(3, { b.peers["A"]?.dual == true && b.peers["A"]?.live == true }) else {
+        return XCTFail("Dual request not received")
+      }
+      let extra = connect(2)
+      XCTAssertTrue(
+        spin(4) { (a.peers["B"]?.secondSpeed ?? 0) > 0 && (b.peers["A"]?.secondSpeed ?? 0) > 0 })
+      XCTAssertTrue(a.sendingTo.isEmpty)
+      XCTAssertEqual(b.secondPort("A"), 2)
+      extra.stop()
+      XCTAssertTrue(
+        spin(3) { a.peers["B"]?.secondSpeed == nil && b.peers["A"]?.secondSpeed == nil })
+      XCTAssertEqual(b.sendingTo, ["A"])
+      a.choose(.off)
+      XCTAssertTrue(spin(3) { !a.running && !b.running })
+    }
+  #endif
   func testThreeMacs() throws { try runMesh(count: 3) }
   func testTenMacs() throws { try runMesh(count: 10) }
   private func spin(_ timeout: TimeInterval = 12, _ done: () -> Bool) -> Bool {

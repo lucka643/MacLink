@@ -34,6 +34,8 @@ struct Detail: View {
   var device: Device
   var tint: Color
   var peer: Peer? = nil
+  var portNames: [Int: String] = [:]
+  var useBoth: (Bool) -> Void = { _ in }
   var change: () -> Void = {}
   @State private var confirm = false
   var body: some View {
@@ -52,15 +54,38 @@ struct Detail: View {
       }
       if let p = peer {
         Section("Link to this Mac") {
-          LabeledContent(p.route, value: p.reading ?? p.displaySpeed).monospacedDigit()
+          LabeledContent(
+            p.secondSpeed == nil ? p.route : "Combined", value: p.reading ?? p.displaySpeed
+          ).monospacedDigit()
+          Toggle("Use Both Cables", isOn: Binding(get: { p.dual }, set: useBoth)).toggleStyle(
+            .switch
+          ).disabled(!p.online)
+            .help("Measure two separate USB network paths to this Mac at once.")
+          if p.dual {
+            if let second = p.secondSpeed {
+              LabeledContent("Cable 1", value: Peer.rate(p.speed)).monospacedDigit()
+              LabeledContent("Cable 2", value: Peer.rate(second)).monospacedDigit()
+            } else {
+              Text(
+                p.live
+                  ? "One link active. Waiting for a second USB data link."
+                  : "Waiting for a wired data link."
+              ).foregroundStyle(.secondary).font(.callout)
+            }
+          }
         }
       }
       if peer?.online != false, let ports = device.cables, !ports.isEmpty {
         ForEach(ports) { port in
           Section {
             ConnectionBox(
-              title: "Port \(port.id)", symbol: port.symbol, value: port.summary,
-              detail: port.detail, active: port.active)
+              title: "Port \(port.id)",
+              symbol: portNames[port.id] == nil ? port.symbol : CablePort.macPairSymbol,
+              value: portNames[port.id] ?? port.summary,
+              detail: portNames[port.id] == nil
+                ? port.detail
+                : [port.mode, port.linkRate].compactMap { $0 }.joined(separator: " · "),
+              active: port.active)
           } header: {
             if port.id == ports.first?.id { Text("Connections") }
           }

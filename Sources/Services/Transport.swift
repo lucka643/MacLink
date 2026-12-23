@@ -50,7 +50,13 @@ final class Channel {
   var onPacket: (Data) -> Void = { _ in }
   var onClose: () -> Void = {}
   private(set) var closed = false
+  #if DEBUG
+    var simulatedUSB: String?
+  #endif
   var pathName: String {
+    #if DEBUG
+      if simulatedUSB != nil { return "Wired" }
+    #endif
     guard let p = socket.currentPath else { return "Network" }
     if p.usesInterfaceType(.wifi) { return "Wi-Fi" }
     if p.usesInterfaceType(.wiredEthernet) {
