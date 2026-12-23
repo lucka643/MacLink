@@ -30,8 +30,12 @@ struct WorkspaceView: View {
   func row(_ d: Device, _ online: Bool) -> some View {
     Label {
       HStack {
-        Text(d.name).lineLimit(1)
-        if d.id != mac.me.id {
+        Text(d.displayName).lineLimit(1).help(d.displayName)
+        if d.id != mac.me.id
+          && (sorted.map { $0.device.displayName } + [mac.me.displayName]).filter({
+            $0 == d.displayName
+          }).count > 1
+        {
           Text(String(d.id.prefix(4))).font(.caption.monospaced()).foregroundStyle(.secondary)
         }
         Spacer()
@@ -71,8 +75,8 @@ struct WorkspaceView: View {
     } detail: {
       GeometryReader { geo in
         let span = CGFloat(mesh.online.count) * 66
-        let width = max(geo.size.width, mesh.online.isEmpty ? 0 : max(span, 570))
-        let height = max(geo.size.height, mesh.online.count < 2 ? 0 : max(span, 480))
+        let width = max(geo.size.width, mesh.online.isEmpty ? 0 : max(span, 620))
+        let height = max(geo.size.height, mesh.online.count < 2 ? 0 : max(span, 550))
         ScrollView([.horizontal, .vertical]) {
           diagram(width: width, height: height)
             .frame(width: width, height: height)
@@ -99,12 +103,15 @@ struct WorkspaceView: View {
       .inspector(isPresented: $info) {
         Detail(
           device: current?.device ?? mac.me, tint: tint(current?.id ?? mac.me.id), peer: current,
-          setLive: { value in if let current { mesh.setLive(current.id, value) } },
           change: { if let current { mesh.request(current.id) } }
         )
         .inspectorColumnWidth(min: 254, ideal: 290, max: 375)
       }
       .toolbar {
+        Toggle(isOn: Binding(get: { mesh.running }, set: { mesh.choose($0 ? .automatic : .off) })) {
+          Label("Live Speed", systemImage: "waveform")
+        }.toggleStyle(.switch).disabled(mesh.online.isEmpty)
+          .help("Start or stop live speed tests across all connected Macs. Uses local bandwidth.")
         Button {
           mac.refresh()
           mesh.reconnect()
@@ -163,7 +170,7 @@ struct WorkspaceView: View {
         LinkLine(
           route: peer.route, origin: layout.anchor(0, to: i + 1, port: localPort),
           end: layout.anchor(i + 1, to: 0, port: remote), left: localPort, right: remote,
-          speed: peer.live ? peer.displaySpeed : nil, tint: peer.tint,
+          speed: peer.reading, tint: peer.tint,
           different: peer.route == "Wi-Fi" && peer.device.ssid != nil && mac.me.ssid != nil
             && peer.device.ssid != mac.me.ssid)
       }
@@ -172,11 +179,12 @@ struct WorkspaceView: View {
         let b = active[1]
         let ap = Topology.port(a.device, Topology.report(a.device, to: b.device))
         let bp = Topology.port(b.device, Topology.report(b.device, to: a.device))
-        let route = Topology.between(a, b)
+        let measured = Topology.measured(a, b)
+        let route = measured?.route
         LinkLine(
           route: route, origin: layout.anchor(1, to: 2, port: ap),
           end: layout.anchor(2, to: 1, port: bp),
-          left: ap, right: bp,
+          left: ap, right: bp, speed: measured?.reading, tint: measured?.tint ?? .secondary,
           different: route == "Wi-Fi" && a.device.ssid != nil && b.device.ssid != nil
             && a.device.ssid != b.device.ssid)
       }
@@ -191,16 +199,24 @@ struct WorkspaceView: View {
     }.animation(.snappy, value: active.map(\.id))
   }
   func node(_ device: Device, detail: String, large: Bool) -> some View {
-    Button {
-      pick(device.id)
-    } label: {
-      MacNode(device: device, tint: tint(device.id), detail: detail, large: large)
-        .frame(width: large ? 210 : 156, height: large ? 174 : 122)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(
-          RoundedRectangle(cornerRadius: 18).stroke(
-            tint(device.id).opacity(selected == device.id ? 0.7 : 0.16)))
-    }.buttonStyle(.plain)
+    VStack(spacing: 8) {
+      Button {
+        pick(device.id)
+      } label: {
+        MacNode(device: device, tint: tint(device.id), detail: detail, large: large).contentShape(
+          Rectangle())
+      }.buttonStyle(.plain).help(device.displayName)
+      if !large {
+        RoutePicker(name: device.displayName, selection: mesh.selection(device.id)) {
+          mesh.choose($0, for: device.id)
+        }
+      }
+    }.frame(width: large ? 210 : 164, height: large ? 174 : 148)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+      .overlay(
+        RoundedRectangle(cornerRadius: 18).stroke(
+          tint(device.id).opacity(selected == device.id ? 0.7 : 0.16)
+        ).allowsHitTesting(false))
   }
 }
 
@@ -216,7 +232,7 @@ struct MapLayout {
     }
     if count == 3 {
       let dx = min(285, x - 102)
-      let dy = min(215, y - 115)
+      let dy = min(215, y - 121)
       return CGPoint(
         x: index == 0 ? x : index == 1 ? x - dx : x + dx, y: index == 0 ? y - dy : y + dy)
     }
@@ -228,16 +244,16 @@ struct MapLayout {
     let p = point(index)
     let offset: CGFloat = port == 1 ? -23 : port == 2 ? 23 : 0
     if count == 2 || (count == 3 && index != 0 && other != 0) {
-      return CGPoint(x: p.x + (index < other ? 79 : -79), y: p.y + offset)
+      return CGPoint(x: p.x + (index < other ? 83 : -83), y: p.y + offset)
     }
     if count == 3 {
       let side: CGFloat = (index == 0 ? other : index) == 1 ? -1 : 1
-      return CGPoint(x: p.x + side * 43 + offset * 0.55, y: p.y + (index == 0 ? 62 : -62))
+      return CGPoint(x: p.x + side * 43 + offset * 0.55, y: p.y + (index == 0 ? 75 : -75))
     }
     let q = point(other)
     let dx = q.x - p.x
     let dy = q.y - p.y
-    let factor = max(abs(dx) / 79, abs(dy) / 62, 1)
+    let factor = max(abs(dx) / 83, abs(dy) / 75, 1)
     return CGPoint(x: p.x + dx / factor, y: p.y + dy / factor)
   }
 }

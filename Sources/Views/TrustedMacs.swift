@@ -44,7 +44,7 @@ struct TrustedMacs: View {
                 Text(MacIdentity.label(name)).monospaced().fontWeight(.semibold)
                 Text(
                   peer?.online == true
-                    ? (peer?.device.name ?? "Mac") + " · Connected"
+                    ? (peer?.device.displayName ?? "Mac") + " · Connected"
                     : !mesh.nearby.contains(name)
                       ? "Offline" : trusted ? "Waiting for the other Mac" : "Nearby"
                 )

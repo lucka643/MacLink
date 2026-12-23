@@ -7,14 +7,38 @@ struct LinkReport: Codable, Equatable {
   let destination: UUID
   let route: String
   let port: Int?
-  init(destination: UUID, route: String, port: Int?) {
+  var mode: LinkMode?
+  var speed: Double?
+  init(destination: UUID, route: String, port: Int?, mode: LinkMode? = nil, speed: Double? = nil) {
+    self.mode = mode
+    self.speed = speed
     self.destination = destination
     self.route = route
     self.port = port
   }
 }
 
+enum LinkMode: String, Codable, CaseIterable {
+  case wifi, wired, off, automatic
+  func matches(_ route: String) -> Bool {
+    switch self {
+    case .wifi: return route == "Wi-Fi"
+    case .wired: return Channel.wired(route)
+    case .off: return false
+    case .automatic: return true
+    }
+  }
+}
 enum Topology {
+  static func measured(_ a: Peer, _ b: Peer) -> Peer? {
+    guard let route = between(a, b) else { return nil }
+    let owner = a.id > b.id ? a : b
+    let other = a.id > b.id ? b : a
+    let r = report(owner.device, to: other.device)
+    var p = Peer(device: other.device, route: route)
+    p.reflect(r)
+    return p
+  }
   static func report(_ source: Device, to other: Device) -> LinkReport? {
     guard let token = other.mapToken else { return nil }
     return source.links?.first { $0.destination == token }

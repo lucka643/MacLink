@@ -74,6 +74,8 @@ final class LocalMac: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
   }
   func refreshNetwork() {
+    let name = Device.systemName
+    if me.computerName != name { me.computerName = name }
     let connected = Inventory.wifiConnected()
     if me.wifiConnected != connected { me.wifiConnected = connected }
     let ssid = shareWiFi && permitted ? Inventory.ssid() : nil

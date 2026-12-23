@@ -1,9 +1,18 @@
 import IOKit
 import Network
 import SwiftUI
+import SystemConfiguration
 
 struct Device: Codable, Identifiable {
   var id: String
+  var computerName: String?
+  var supportsModes: Bool?
+  static var systemName: String? { SCDynamicStoreCopyComputerName(nil, nil) as String? }
+  var displayName: String {
+    let label = (computerName ?? "").components(separatedBy: .controlCharacters).joined()
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return label.isEmpty ? name : String(label.prefix(100))
+  }
   var name = "Mac"
   var model = "Mac"
   var chip = "—"
@@ -36,6 +45,7 @@ struct Device: Codable, Identifiable {
   static func read(_ id: String) -> Device {
     var d = Device(id: id)
     d.canHandoff = true
+    d.computerName = systemName
     let product = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product")
     if product != 0 {
       defer { IOObjectRelease(product) }

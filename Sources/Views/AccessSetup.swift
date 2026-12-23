@@ -84,9 +84,9 @@ struct AccessPanel: View {
   private var networkExplanation: String {
     switch network {
     case .blocked: return "Enable MacLink in Local Network settings."
-    case .ready: return "Reconnect to trusted Macs automatically."
+    case .ready: return "Share this Mac’s name with trusted Macs."
     case .retry: return "Check your connection and try again."
-    default: return "Find and auto-connect to trusted Macs."
+    default: return "Connect and share this Mac’s name."
     }
   }
 

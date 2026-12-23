@@ -73,8 +73,8 @@ final class MacLinkTests: XCTestCase {
   private func loopback(matching: Bool) throws {
     let key = UUID().uuidString
     let listener = try NWListener(using: Group.parameters(key))
-    let local = Device(id: UUID().uuidString)
-    let remote = Device(id: UUID().uuidString)
+    let local = Device(id: "B")
+    let remote = Device(id: "A")
     let left = Mesh(local)
     let right = Mesh(remote)
     let connected = expectation(description: "TLS and speed test")
@@ -111,13 +111,13 @@ final class MacLinkTests: XCTestCase {
         XCTAssertGreaterThan($0, 0)
         samples.fulfill()
       }
-      left.setLive(remote.id, true)
+      left.choose(.automatic)
       wait(for: [samples], timeout: 4)
       XCTAssertEqual(channel?.peer, local.id)
-      left.setLive(remote.id, false)
+      left.choose(.off)
       XCTAssertNil(left.peers[remote.id]?.speed)
       XCTAssertEqual(left.peers[remote.id]?.live, false)
-      XCTAssertEqual(right.peers[local.id]?.live, false)
+      XCTAssertTrue(right.sendingTo.isEmpty)
       feed.cancel()
     }
     sub.cancel()
@@ -174,8 +174,42 @@ final class DiscoveryTests: XCTestCase {
             return peers.count == 2 && Topology.between(peers[0], peers[1]) != nil
           }
         })
+      group[0].choose(.automatic)
+      XCTAssertTrue(
+        spin(5) {
+          group.allSatisfy { m in m.edges.count == 3 && m.edges.allSatisfy { ($0.speed ?? 0) > 0 } }
+        })
+      // All three users start the same tests from both ends.
+      for m in group { m.choose(.automatic) }
+      _ = spin(0.55) { false }
+      for a in group {
+        for b in group where a.mapDevice.id < b.mapDevice.id {
+          let senders = [
+            a.sendingTo.contains(b.mapDevice.id), b.sendingTo.contains(a.mapDevice.id),
+          ]
+          XCTAssertEqual(senders.filter { $0 }.count, 1)
+          XCTAssertGreaterThan(a.peers[b.mapDevice.id]?.speed ?? 0, 0)
+          XCTAssertGreaterThan(b.peers[a.mapDevice.id]?.speed ?? 0, 0)
+        }
+      }
+      group[1].choose(.off, for: group[2].mapDevice.id)
+      XCTAssertTrue(spin(3) { group.allSatisfy { $0.edges.filter(\.live).count == 1 } })
+      XCTAssertEqual(group.map { $0.sendingTo.count }.reduce(0, +), 1)
+      group[2].choose(.wired)
+      XCTAssertTrue(
+        spin(3) {
+          group.allSatisfy {
+            $0.edges.allSatisfy { $0.mode == .wired && !$0.live && $0.speed == nil }
+          }
+        })
+      group[1].choose(.wifi)
+      XCTAssertTrue(
+        spin(3) { group.allSatisfy { $0.edges.allSatisfy { $0.mode == .wifi && !$0.live } } })
+      group[0].choose(.automatic)
+      XCTAssertTrue(spin(3) { group.allSatisfy { $0.edges.filter(\.live).count == 3 } })
       group[0].stop()
       XCTAssertTrue(spin(4) { group[1].online.count == 1 })
+      XCTAssertTrue(spin(3) { !group[1].running && !group[2].running })
       group[0] = create(0)
       XCTAssertTrue(group[0].preferences?.autoConnect == true)
       group[0].start()

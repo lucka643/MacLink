@@ -8,9 +8,9 @@ struct MacNode: View {
   var body: some View {
     VStack(spacing: large ? 12 : 5) {
       Image(systemName: device.symbol).resizable().scaledToFit()
-        .foregroundStyle(tint.gradient).frame(width: large ? 122 : 72, height: large ? 90 : 52)
+        .foregroundStyle(tint.gradient).frame(width: large ? 122 : 62, height: large ? 90 : 42)
         .shadow(color: tint.opacity(0.18), radius: 15, y: 6)
-      Text(device.name).font(large ? .title2.weight(.semibold) : .headline).lineLimit(1)
+      Text(device.displayName).font(large ? .title2.weight(.semibold) : .headline).lineLimit(1)
       Text(detail).font(.callout).foregroundStyle(.secondary)
     }.frame(width: large ? 190 : 146)
   }
@@ -34,7 +34,6 @@ struct Detail: View {
   var device: Device
   var tint: Color
   var peer: Peer? = nil
-  var setLive: (Bool) -> Void = { _ in }
   var change: () -> Void = {}
   @State private var confirm = false
   var body: some View {
@@ -53,14 +52,7 @@ struct Detail: View {
       }
       if let p = peer {
         Section("Link to this Mac") {
-          Toggle("Live Speed", isOn: Binding(get: { p.live }, set: setLive))
-            .toggleStyle(.switch).disabled(!p.online)
-            .help("Continuously sends data to this Mac. Uses local network bandwidth while on.")
-          LabeledContent(p.route, value: p.displaySpeed).monospacedDigit()
-          if p.live {
-            Label("Streaming to this Mac", systemImage: "arrow.up.right").font(.caption)
-              .foregroundStyle(.secondary)
-          }
+          LabeledContent(p.route, value: p.reading ?? p.displaySpeed).monospacedDigit()
         }
       }
       if peer?.online != false, let ports = device.cables, !ports.isEmpty {
@@ -141,5 +133,35 @@ struct ConnectionBox: View {
       Spacer(minLength: 0)
       Circle().fill(active ? Color.green : .secondary.opacity(0.3)).frame(width: 7, height: 7)
     }.padding(.vertical, 5).accessibilityElement(children: .combine)
+  }
+}
+
+struct RoutePicker: View {
+  let name: String
+  let selection: LinkMode?
+  let action: (LinkMode) -> Void
+  var body: some View {
+    HStack(spacing: 0) {
+      segment(.wifi, "wifi", "Wi-Fi")
+      segment(.wired, "cable.connector", "Wired")
+      segment(.off, "xmark", "Off")
+    }.padding(2).background(.quaternary, in: Capsule())
+      .animation(.snappy(duration: 0.18), value: selection)
+  }
+  func segment(_ mode: LinkMode, _ icon: String, _ title: String) -> some View {
+    Button {
+      action(mode)
+    } label: {
+      Image(systemName: icon).font(.system(size: 13, weight: .medium))
+        .foregroundStyle(selection == mode ? Color.white : Color.secondary)
+        .frame(width: 44, height: 24)
+        .background(selection == mode ? Color.accentColor : .clear, in: Capsule())
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain)
+      .accessibilityLabel(name + ", " + title)
+      .accessibilityAddTraits(selection == mode ? .isSelected : [])
+      .help(
+        mode == .off
+          ? "Stop speed tests for " + name : "Use " + title + " for every link to " + name)
   }
 }
